@@ -1,0 +1,178 @@
+// The front door: what Sonarr, Radarr and friends see. It speaks the SABnzbd API (GET/POST /api?mode=...).
+// Only the calls the apps really use are implemented; anything else is passed straight to the real SABnzbd.
+//
+// The one trick: a held job has an id Throttlearr invented. Once released, the real client gives it a different id.
+// We remember the pair, and swap ids in both directions, so the app sees the SAME id for the job from start to finish.
+
+const PRIORITY_TEXT = { "-100": "Default", "-2": "Paused", "-1": "Low", "0": "Normal", "1": "High", "2": "Force" };
+const mb = (b) => ((b ?? 0) / 1e6).toFixed(2);
+const human = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
+const json = (obj, status = 200) => ({ status, type: "application/json", body: Buffer.from(JSON.stringify(obj)) });
+
+export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
+  /** held-id -> real id (only for released jobs); anything else is already a real id or a local one */
+  const toUpstream = (id) => {
+    const j = store.get(id);
+    return j?.upstream_id ?? id;
+  };
+  const toApp = (upstreamId) => store.byUpstream(upstreamId)?.id ?? upstreamId;
+
+  const heldSlot = (j, index) => ({
+    index,
+    nzo_id: j.id,
+    filename: j.name,
+    cat: j.cat ?? "*",
+    status: "Queued", // the apps treat Queued as "waiting", not stalled, so they do not retry or blocklist
+    priority: PRIORITY_TEXT[String(j.priority)] ?? "Normal",
+    size: human(j.size ?? 0),
+    sizeleft: human(j.size ?? 0),
+    mb: mb(j.size),
+    mbleft: mb(j.size),
+    percentage: "0",
+    timeleft: "0:00:00",
+    labels: ["THROTTLED"],
+    unpackopts: j.pp ?? "3",
+    script: j.script ?? "None",
+  });
+
+  const failedSlot = (j) => ({
+    nzo_id: j.id,
+    name: j.name,
+    nzb_name: `${j.name}.nzb`,
+    category: j.cat ?? "*",
+    status: "Failed",
+    fail_message: j.reason ?? "Rejected by Throttlearr",
+    bytes: j.size ?? 0,
+    size: human(j.size ?? 0),
+    storage: "",
+    path: "",
+    completed: Math.floor((j.released_at ?? j.created) / 1000),
+    download_time: 0,
+    postproc_time: 0,
+    action_line: "",
+    report: "",
+    script: "None",
+    script_line: "",
+    pp: "D",
+    md5sum: "",
+    url_info: "",
+    meta: null,
+    series: null,
+    has_rating: false,
+    loaded: false,
+    retry: 0,
+    stage_log: [],
+  });
+
+  async function queue(q) {
+    const real = await upstream.queue().catch(() => null);
+    const heldRows = store.inState("held");
+    const slots = (real?.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
+    const held = heldRows.map((j, i) => heldSlot(j, slots.length + i));
+    const all = [...slots, ...held].filter((s) => !q.cat || String(s.cat) === q.cat);
+    const heldBytes = heldRows.reduce((t, j) => t + (j.size ?? 0), 0);
+    const base = real ?? { status: "Idle", paused: false, speed: "0", kbpersec: "0", diskspace1: "0", diskspace2: "0" };
+    const mbleft = Number(base.mbleft ?? 0) + heldBytes / 1e6;
+    const total = Number(base.mb ?? 0) + heldBytes / 1e6;
+    return json({
+      queue: {
+        ...base,
+        mb: total.toFixed(2),
+        mbleft: mbleft.toFixed(2),
+        size: human(total * 1e6),
+        sizeleft: human(mbleft * 1e6),
+        noofslots: all.length,
+        noofslots_total: all.length,
+        slots: q.nzo_ids ? all.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id)) : all,
+      },
+    });
+  }
+
+  async function history(q) {
+    const real = await upstream.history({ limit: q.limit ?? "60", start: q.start ?? "0", ...(q.category ? { category: q.category } : {}) }).catch(() => null);
+    const local = store.inState("rejected", "expired").map(failedSlot).filter((s) => !q.category || s.category === q.category);
+    const slots = [...local, ...(real?.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }))];
+    return json({ history: { ...(real ?? { ppslots: 0, day_size: "0 B", week_size: "0 B", month_size: "0 B", total_size: "0 B" }), noofslots: slots.length, slots } });
+  }
+
+  async function queueAction(q) {
+    const ids = String(q.value ?? "").split(",").filter(Boolean);
+    const mine = ids.filter((id) => store.get(id)?.state === "held");
+    const theirs = ids.filter((id) => !mine.includes(id)).map(toUpstream);
+    if (q.name === "delete") {
+      if (q.value === "all") {
+        for (const j of store.inState("held")) engine.remove(j.id);
+        return json(await upstream.call({ mode: "queue", name: "delete", value: "all", del_files: q.del_files ?? "1" }));
+      }
+      mine.forEach((id) => engine.remove(id));
+      if (theirs.length) await upstream.call({ mode: "queue", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "1" });
+      return json({ status: true, nzo_ids: ids });
+    }
+    // pause / resume / priority on a held job has nothing to do at the client; on a real job it is forwarded.
+    if (!theirs.length) return json({ status: true });
+    return json(await upstream.call({ mode: "queue", name: q.name, value: theirs.join(","), ...(q.value2 ? { value2: q.value2 } : {}) }));
+  }
+
+  async function historyAction(q) {
+    if (q.name !== "delete") return json({ status: true });
+    const ids = String(q.value ?? "").split(",").filter(Boolean);
+    const theirs = [];
+    for (const id of ids) {
+      const j = store.get(id);
+      if (j && ["rejected", "expired", "removed"].includes(j.state)) store.update(id, { state: "removed" });
+      else theirs.push(toUpstream(id));
+    }
+    if (q.value === "all" || q.value === "failed") {
+      store.inState("rejected", "expired").forEach((j) => store.update(j.id, { state: "removed" }));
+      return json(await upstream.call({ mode: "history", name: "delete", value: q.value, del_files: q.del_files ?? "0" }));
+    }
+    if (theirs.length) return json(await upstream.call({ mode: "history", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "0" }));
+    return json({ status: true });
+  }
+
+  /**
+   * @param {Record<string,string>} q   merged query + form fields
+   * @param {Buffer|null} nzb           the uploaded file, for mode=addfile
+   */
+  return async function handle(q, nzb) {
+    if (q.apikey !== getApiKey()) {
+      // SABnzbd answers a bad key with a plain error object; version and auth are open in the real thing.
+      if (q.mode !== "version" && q.mode !== "auth") return json({ status: false, error: "API Key Incorrect" }, 200);
+    }
+    const nameOf = (s) => (s || "").replace(/\.nzb$/i, "");
+    const meta = () => ({
+      name: nameOf(q.nzbname),
+      cat: q.cat && q.cat !== "*" ? q.cat : null,
+      priority: q.priority !== undefined && q.priority !== "" ? Number(q.priority) : 0,
+      pp: q.pp ?? null,
+      script: q.script ?? null,
+    });
+    try {
+      switch (q.mode) {
+        case "addfile": {
+          if (!nzb?.length) return json({ status: false, error: "No file given" });
+          const m = meta();
+          m.name = m.name || nameOf(q.filename) || "download";
+          return json(await engine.add(m, { nzb }));
+        }
+        case "addurl": {
+          const m = meta();
+          m.name = m.name || nameOf(String(q.name).split("/").pop()?.split("?")[0]) || "download";
+          return json(await engine.add(m, { url: q.name }));
+        }
+        case "queue":
+          return q.name ? await queueAction(q) : await queue(q);
+        case "history":
+          return q.name ? await historyAction(q) : await history(q);
+        default: {
+          // version, get_config, get_cats, fullstatus, qstatus, ...: the real client answers, with its own key.
+          const { apikey, ...params } = q;
+          const r = await upstream.raw(params);
+          return { status: r.status, type: r.type, body: r.body };
+        }
+      }
+    } catch (err) {
+      return json({ status: false, error: `Throttlearr could not reach the download client: ${err.message}` }, 200);
+    }
+  };
+}

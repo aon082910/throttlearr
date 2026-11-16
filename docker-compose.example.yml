@@ -1,0 +1,24 @@
+# Sonarr/Radarr  ->  Throttlearr  ->  SABnzbd
+# In Sonarr/Radarr add a *SABnzbd* download client pointing at http://throttlearr:8085 with Throttlearr's API key
+# (shown on its web page), instead of pointing at SABnzbd directly.
+services:
+  throttlearr:
+    image: allornothing/throttlearr:latest
+    container_name: throttlearr
+    restart: unless-stopped
+    ports:
+      - "8085:8085"
+    environment:
+      PUID: "99"
+      PGID: "100"
+      UPSTREAM_URL: "http://sabnzbd:8080"     # your real SABnzbd
+      UPSTREAM_API_KEY: "put-sabnzbd-api-key-here"
+      MAX_ACTIVE: "3"                          # jobs allowed in SABnzbd at once (0 = no limit)
+      # MAX_ACTIVE_GB: "200"                   # total left to download
+      # ADDS_PER_HOUR: "60"                    # e.g. TorBox allows 60 NZB adds per hour
+      # SCHEDULE: "mon-fri 21:00-07:00; sat,sun 00:00-00:00"
+      # MIN_FREE_GB: "100"                     # needs the downloads folder mounted below
+      TZ: "America/New_York"
+    volumes:
+      - ./throttlearr-config:/config
+      # - /path/to/sabnzbd/downloads:/downloads:ro   # only for MIN_FREE_GB

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Throttlearr</title>
+<style>
+  :root { color-scheme: dark light; --bg:#14171c; --card:#1d2229; --fg:#e6e9ee; --mut:#8b95a5; --ok:#3ecf8e; --warn:#f5a524; --bad:#f0616d; --acc:#5b9dff; --line:#2b323c; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f4f6f9; --card:#fff; --fg:#1b2330; --mut:#677184; --line:#dde2ea; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:960px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { margin:0 0 4px; font-size:22px; } h2 { font-size:15px; margin:0 0 10px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); }
+  .sub { color:var(--mut); margin-bottom:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .stat b { display:block; font-size:22px; } .stat span { color:var(--mut); font-size:13px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; border:1px solid var(--line); }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  table { width:100%; border-collapse:collapse; } th,td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; font-size:13px; } td.n { word-break:break-all; }
+  button { background:transparent; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:3px 9px; cursor:pointer; font:inherit; font-size:13px; }
+  button:hover { border-color:var(--acc); color:var(--acc); }
+  label.sw { display:inline-flex; align-items:center; gap:6px; margin-right:18px; cursor:pointer; }
+  code { background:var(--bg); padding:1px 6px; border-radius:4px; word-break:break-all; }
+  .empty { color:var(--mut); padding:6px 0; }
+  .ev { font-size:13px; color:var(--mut); } .ev div { padding:2px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Throttlearr</h1>
+  <div class="sub">A gate in front of SABnzbd. Version <span id="ver">…</span></div>
+
+  <div class="card">
+    <h2>Status</h2>
+    <div class="grid" id="stats"></div>
+  </div>
+
+  <div class="card">
+    <h2>Switches</h2>
+    <label class="sw"><input type="checkbox" id="sw-paused"> Pause releases</label>
+    <label class="sw"><input type="checkbox" id="sw-dryRun"> Dry run (log only)</label>
+    <label class="sw"><input type="checkbox" id="sw-failOpen"> Fail open (pass everything through)</label>
+    <div class="ev" style="margin-top:8px">Fail open is the emergency switch: it sends every held job to SABnzbd now and stops holding.</div>
+  </div>
+
+  <div class="card">
+    <h2>Held jobs (<span id="heldN">0</span>)</h2>
+    <div id="held"></div>
+  </div>
+
+  <div class="card">
+    <h2>Refused by the checks</h2>
+    <div id="rejected"></div>
+  </div>
+
+  <div class="card">
+    <h2>Connect your apps</h2>
+    <div>In Sonarr/Radarr add a <b>SABnzbd</b> download client with this host and port, and API key <code id="key">…</code></div>
+    <div class="ev" style="margin-top:6px">Limits shown here are set with environment variables (restart to change): <span id="limits"></span></div>
+  </div>
+
+  <div class="card">
+    <h2>Recent events</h2>
+    <div class="ev" id="events"></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmtGB = (b) => b == null ? "?" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const ago = (t, now) => { const s = Math.max(0, Math.round((now - t) / 1000)); return s < 90 ? s + "s" : s < 5400 ? Math.round(s / 60) + "m" : s < 172800 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d"; };
+// Every name comes from an indexer, so it is never put into the page as HTML: only textContent.
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const post = (path, body = {}) => fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "throttlearr" }, body: JSON.stringify(body) }).then(load);
+
+function stat(label, value, cls) { const d = el("div", undefined, "stat"); d.append(el("b", value, cls), el("span", label)); return d; }
+
+function render(s) {
+  $("ver").textContent = s.version; $("key").textContent = s.apiKey; $("heldN").textContent = s.held.length;
+  const u = s.upstream;
+  $("stats").replaceChildren(
+    stat("SABnzbd", u.ok === null ? "checking" : u.ok ? "online" : "offline", u.ok ? "ok" : u.ok === false ? "bad" : ""),
+    stat("Jobs in SABnzbd", u.active + (s.limits.maxActive ? " / " + s.limits.maxActive : "")),
+    stat("Left to download", fmtGB(u.bytesLeft)),
+    stat("Held here", String(s.held.length), s.held.length ? "warn" : "")
+  );
+  if (u.error) $("stats").append(el("div", u.error, "bad"));
+  for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).checked = s.flags[k];
+  const l = s.limits; const parts = [];
+  parts.push("max jobs " + (l.maxActive ?? "none"));
+  if (l.maxActiveBytes) parts.push("max " + fmtGB(l.maxActiveBytes));
+  if (l.addsPerHour) parts.push(l.addsPerHour + " adds/hour");
+  if (l.minFreeBytes) parts.push("keep " + fmtGB(l.minFreeBytes) + " free");
+  parts.push(l.windows.length ? l.windows.length + " time window(s)" : "any time");
+  $("limits").textContent = parts.join(", ");
+
+  const held = $("held");
+  if (!s.held.length) held.replaceChildren(el("div", "Nothing is waiting.", "empty"));
+  else {
+    const t = el("table"); const h = el("tr"); ["Name", "Size", "Waiting", "Why", ""].forEach((x) => h.append(el("th", x))); t.append(h);
+    for (const j of s.held) {
+      const r = el("tr"); r.append(el("td", j.name, "n"), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
+      const a = el("td"); const rel = el("button", "Release now"); rel.onclick = () => post(`/_/jobs/${j.id}/release`);
+      const bo = el("button", "Move up"); bo.onclick = () => post(`/_/jobs/${j.id}/boost`);
+      const rm = el("button", "Remove"); rm.onclick = () => confirm("Remove this held job? The app will see it as gone.") && post(`/_/jobs/${j.id}/remove`);
+      a.append(rel, " ", bo, " ", rm); r.append(a); t.append(r);
+    }
+    held.replaceChildren(t);
+  }
+  const rej = $("rejected");
+  if (!s.rejected.length) rej.replaceChildren(el("div", "Nothing refused.", "empty"));
+  else { const t = el("table"); for (const j of s.rejected) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.reason || "")); t.append(r); } rej.replaceChildren(t); }
+  $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
+}
+async function load() { try { render(await (await fetch("/_/state")).json()); } catch (e) { $("stats").replaceChildren(el("div", "Cannot reach Throttlearr: " + e.message, "bad")); } }
+for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).onchange = (ev) => post("/_/switch", { name: k, value: ev.target.checked });
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>

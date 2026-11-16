@@ -1,0 +1,250 @@
+// The engine decides, for every new download, "send it to the client now" or "keep it here", and later releases
+// held ones when the rules say there is room. The rules themselves are in rules.js; this file does the I/O around them.
+import { statfsSync } from "node:fs";
+import { admit, selectReleases } from "./rules.js";
+import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
+import { newId } from "./store.js";
+
+const HOUR = 3_600_000;
+
+function diskFree(path) {
+  try {
+    const s = statfsSync(path);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return null; // unknown never blocks
+  }
+}
+
+export class Engine {
+  constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {} }) {
+    Object.assign(this, { cfg, store, upstream, now, freeBytes, log });
+    this.chain = Promise.resolve();
+    this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
+    this.timer = null;
+  }
+
+  // ---- runtime switches (set from the web page, kept across restarts) -------------------------------------------
+  flags() {
+    const k = (name, def) => (this.store.kvGet(name) === null ? def : this.store.kvGet(name) === "1");
+    return { failOpen: k("failOpen", this.cfg.failOpen), paused: k("paused", false), dryRun: k("dryRun", this.cfg.dryRun) };
+  }
+  setFlag(name, value) {
+    if (!["failOpen", "paused", "dryRun"].includes(name)) throw new Error("unknown switch");
+    this.store.kvSet(name, value ? "1" : "0");
+    this.store.event(null, "switch", `${name} turned ${value ? "on" : "off"}`);
+    this.kick();
+  }
+
+  limits() {
+    const c = this.cfg;
+    return { maxActive: c.maxActive, maxActiveBytes: c.maxActiveBytes, addsPerHour: c.addsPerHour, minFreeBytes: c.minFreeBytes, windows: c.windows };
+  }
+
+  // One thing at a time touches the decision: two grabs arriving together must not both see the same free slot.
+  #serial(fn) {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** What the real client has to do now. Counts jobs Throttlearr did not add too: that is what filled SABnzbd. */
+  async measure() {
+    try {
+      const q = await this.upstream.queue();
+      const slots = q.slots ?? [];
+      const sum = slots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0) * 1e6;
+      const state = {
+        // A job the user paused by hand does not count as work the client is doing.
+        active: slots.filter((s) => s.status !== "Paused").length,
+        bytesLeft: sum,
+        addsLastHour: this.store.addsSince(Date.now() - HOUR),
+        freeBytes: this.cfg.minFreeBytes !== null ? this.freeBytes(this.cfg.downloadPath) : null,
+      };
+      this.last = { ok: true, error: null, active: state.active, bytesLeft: state.bytesLeft, paused: q.paused === true || q.paused === "True", at: Date.now() };
+      return { state, paused: this.last.paused };
+    } catch (err) {
+      this.last = { ...this.last, ok: false, error: err.message, at: Date.now() };
+      throw err;
+    }
+  }
+
+  async #forward(job, nzb) {
+    const common = { nzbname: job.name, cat: job.cat, priority: job.priority, pp: job.pp, script: job.script };
+    const res = job.url ? await this.upstream.addUrl({ url: job.url, ...common }) : await this.upstream.addFile({ nzb, name: job.name, ...common });
+    this.store.recordAdd();
+    return res;
+  }
+
+  /**
+   * A new download arrives. meta: {name, cat, priority, pp, script}; payload: {nzb: Buffer} or {url}.
+   * Returns the SABnzbd-style answer to give the app.
+   */
+  add(meta, payload) {
+    return this.#serial(async () => {
+      const id = newId();
+      const job = { id, kind: payload.url ? "url" : "file", url: payload.url ?? null, size: null, state: "held", ...meta };
+
+      // 1. Look inside the NZB. A bad one never reaches the client; the app is told it "failed", so it blocklists the
+      //    release and searches for another (it reads the failure from the history list).
+      if (payload.nzb && this.cfg.inspect) {
+        const info = parseNzb(payload.nzb.toString("utf8"));
+        job.size = payloadBytes(info) || null;
+        const verdict = nzbVerdict(info, { minPayloadBytes: this.cfg.minPayloadBytes, rejectPassworded: this.cfg.rejectPassworded });
+        if (verdict) {
+          this.store.insert({ ...job, state: "rejected", reason: verdict.reason });
+          this.store.event(id, "rejected", `${job.name}: ${verdict.reason}`);
+          this.log("rejected", job.name, verdict.reason);
+          return { status: true, nzo_ids: [id] };
+        }
+      }
+
+      // 2. Hold or send?
+      const flags = this.flags();
+      let reason = null;
+      if (flags.failOpen) reason = null;
+      else if (this.cfg.bypassForce && job.priority === 2) reason = null;
+      else if (flags.paused) reason = "Releases are paused";
+      else {
+        try {
+          const { state, paused } = await this.measure();
+          const verdict = admit({ limits: this.limits(), state, size: job.size, now: this.now() });
+          if (paused) reason = "Download client is paused";
+          else if (!verdict.ok) reason = verdict.reason;
+          else if (this.store.heldCount() > 0) reason = "Waiting behind older held jobs"; // nobody jumps the queue
+        } catch (err) {
+          reason = "Download client unreachable"; // keep it safe here until the client is back
+        }
+      }
+      if (reason && flags.dryRun) {
+        this.store.event(id, "dry-run", `Would hold "${job.name}": ${reason}`);
+        reason = null;
+      }
+
+      if (!reason) {
+        try {
+          const res = await this.#forward(job, payload.nzb);
+          this.log("sent", job.name);
+          return res;
+        } catch (err) {
+          reason = `Download client unreachable (${err.message})`;
+        }
+      }
+      this.store.insert({ ...job, reason, nzb: payload.nzb ?? null });
+      this.store.event(id, "held", `${job.name}: ${reason}`);
+      this.log("held", job.name, reason);
+      return { status: true, nzo_ids: [id] };
+    });
+  }
+
+  async #release(job) {
+    if (!this.store.transition(job.id, "held", "releasing")) return false; // someone else got it
+    try {
+      const nzb = job.kind === "file" ? this.store.nzb(job.id) : null;
+      const res = await this.#forward(job, nzb);
+      const upstreamId = res?.nzo_ids?.[0] ?? null;
+      this.store.transition(job.id, "releasing", "released", { upstream_id: upstreamId, released_at: Date.now(), reason: null });
+      this.store.dropNzb(job.id);
+      this.store.event(job.id, "released", job.name);
+      this.log("released", job.name);
+      return true;
+    } catch (err) {
+      this.store.transition(job.id, "releasing", "held", { reason: `Release failed: ${err.message}` });
+      this.store.event(job.id, "error", `${job.name}: ${err.message}`);
+      throw err;
+    }
+  }
+
+  /** A restart or crash can leave a job "releasing". Find out whether the client got it. */
+  async #recover() {
+    const stuck = this.store.inState("releasing");
+    if (!stuck.length) return;
+    const q = await this.upstream.queue();
+    for (const j of stuck) {
+      const slot = (q.slots ?? []).find((s) => s.filename === j.name);
+      if (slot) {
+        this.store.transition(j.id, "releasing", "released", { upstream_id: slot.nzo_id, released_at: Date.now(), reason: null });
+        this.store.dropNzb(j.id);
+      } else this.store.transition(j.id, "releasing", "held");
+    }
+  }
+
+  /** The periodic pass: expire old jobs, then release what the rules allow. */
+  tick() {
+    return this.#serial(async () => {
+      const now = Date.now();
+      if (this.cfg.maxHeldMs > 0) {
+        for (const j of this.store.inState("held")) {
+          if (now - j.held_at > this.cfg.maxHeldMs) {
+            this.store.transition(j.id, "held", "expired", { reason: "Held longer than MAX_HELD_HOURS" });
+            this.store.dropNzb(j.id);
+            this.store.event(j.id, "expired", j.name);
+          }
+        }
+      }
+      this.store.prune(now);
+      try {
+        await this.#recover();
+        const held = this.store.inState("held");
+        const flags = this.flags();
+        if (!held.length) {
+          if (!flags.failOpen) await this.measure().catch(() => {}); // keep the health numbers fresh
+          return;
+        }
+        const setReason = (j, reason) => j.reason !== reason && this.store.update(j.id, { reason });
+        if (flags.paused && !flags.failOpen) return held.forEach((j) => setReason(j, "Releases are paused"));
+        // Fail-open and dry-run both mean "act as if the gate were not there".
+        if (flags.failOpen || flags.dryRun) {
+          for (const j of held.sort((a, b) => a.held_at - b.held_at)) await this.#release(j);
+          return;
+        }
+        const { state, paused } = await this.measure();
+        if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
+        const view = held.map((j) => ({ id: j.id, size: j.size, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
+        const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });
+        const byId = new Map(held.map((j) => [j.id, j]));
+        for (const [id, reason] of waiting) setReason(byId.get(id), reason);
+        for (const s of selected) await this.#release(byId.get(s.id));
+      } catch (err) {
+        for (const j of this.store.inState("held")) if (j.reason !== "Download client unreachable") this.store.update(j.id, { reason: "Download client unreachable" });
+        this.log("tick-error", err.message);
+      }
+    });
+  }
+
+  // ---- actions from the web page --------------------------------------------------------------------------------
+  releaseNow(id) {
+    return this.#serial(async () => {
+      const j = this.store.get(id);
+      if (!j || j.state !== "held") return false;
+      return this.#release(j);
+    });
+  }
+  boost(id) {
+    const j = this.store.get(id);
+    if (!j || j.state !== "held") return false;
+    this.store.update(id, { boost: j.boost + 1 });
+    this.store.event(id, "boost", j.name);
+    return true;
+  }
+  remove(id) {
+    const ok = this.store.transition(id, "held", "removed", { reason: "Removed" });
+    if (ok) {
+      this.store.dropNzb(id);
+      this.store.event(id, "removed", id);
+    }
+    return ok;
+  }
+
+  kick() {
+    setImmediate(() => this.tick().catch(() => {}));
+  }
+  start() {
+    this.timer = setInterval(() => this.tick().catch(() => {}), this.cfg.tickMs);
+    this.timer.unref?.();
+    this.kick();
+  }
+  stop() {
+    clearInterval(this.timer);
+  }
+}

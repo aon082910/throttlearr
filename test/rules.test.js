@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { inWindow, admit, selectReleases } from "../src/rules.js";
+import { parseSchedule } from "../src/config.js";
+
+const at = (iso) => new Date(iso); // local time, no Z
+const limits = (o = {}) => ({ maxActive: null, maxActiveBytes: null, addsPerHour: null, minFreeBytes: null, windows: [], ...o });
+const state = (o = {}) => ({ active: 0, bytesLeft: 0, addsLastHour: 0, freeBytes: null, ...o });
+
+test("schedule parser reads days and times", () => {
+  assert.deepEqual(parseSchedule("mon-fri 21:00-07:00"), [{ days: [1, 2, 3, 4, 5], from: "21:00", to: "07:00" }]);
+  assert.deepEqual(parseSchedule("sat,sun 0:00-0:00")[0], { days: [0, 6], from: "00:00", to: "00:00" });
+  assert.equal(parseSchedule("").length, 0);
+  assert.throws(() => parseSchedule("noon-night"));
+});
+
+test("a window that crosses midnight belongs to the day it starts on", () => {
+  const w = { days: [5], from: "21:00", to: "07:00" }; // Friday night
+  assert.equal(inWindow(w, at("2026-11-13T22:00:00")), true); // Fri 22:00
+  assert.equal(inWindow(w, at("2026-11-14T03:00:00")), true); // Sat 03:00, still Friday's window
+  assert.equal(inWindow(w, at("2026-11-14T08:00:00")), false); // Sat 08:00
+  assert.equal(inWindow(w, at("2026-11-13T12:00:00")), false); // Fri noon
+  assert.equal(inWindow(w, at("2026-11-15T03:00:00")), false); // Sun 03:00 is Saturday's window, not listed
+});
+
+test("from == to means the whole day", () => {
+  assert.equal(inWindow({ days: [1], from: "00:00", to: "00:00" }, at("2026-11-16T15:00:00")), true); // a Monday
+  assert.equal(inWindow({ days: [2], from: "00:00", to: "00:00" }, at("2026-11-16T15:00:00")), false);
+});
+
+test("job count limit", () => {
+  const l = limits({ maxActive: 3 });
+  assert.equal(admit({ limits: l, state: state({ active: 2 }), size: 1, now: new Date() }).ok, true);
+  const v = admit({ limits: l, state: state({ active: 3 }), size: 1, now: new Date() });
+  assert.equal(v.ok, false);
+  assert.equal(v.kind, "count");
+});
+
+test("byte limit lets an idle client take one big job, but not two", () => {
+  const l = limits({ maxActiveBytes: 10e9 });
+  assert.equal(admit({ limits: l, state: state({ active: 0 }), size: 50e9, now: new Date() }).ok, true);
+  assert.equal(admit({ limits: l, state: state({ active: 1, bytesLeft: 8e9 }), size: 5e9, now: new Date() }).kind, "bytes");
+});
+
+test("adds per hour and disk floor", () => {
+  assert.equal(admit({ limits: limits({ addsPerHour: 5 }), state: state({ addsLastHour: 5 }), size: 1, now: new Date() }).kind, "adds");
+  const l = limits({ minFreeBytes: 100e9 });
+  assert.equal(admit({ limits: l, state: state({ active: 1, freeBytes: 120e9, bytesLeft: 10e9 }), size: 15e9, now: new Date() }).kind, "disk");
+  assert.equal(admit({ limits: l, state: state({ active: 0, freeBytes: 50e9 }), size: 15e9, now: new Date() }).ok, true); // idle rule
+  assert.equal(admit({ limits: l, state: state({ active: 1, freeBytes: null }), size: 15e9, now: new Date() }).ok, true); // unknown never blocks
+});
+
+test("selectReleases fills free slots in order: boost, priority, oldest", () => {
+  const held = [
+    { id: "old", size: 1, boost: 0, priority: 0, heldAt: 1 },
+    { id: "new", size: 1, boost: 0, priority: 0, heldAt: 9 },
+    { id: "high", size: 1, boost: 0, priority: 1, heldAt: 5 },
+    { id: "boosted", size: 1, boost: 1, priority: 0, heldAt: 8 },
+  ];
+  const { selected, waiting } = selectReleases(held, { limits: limits({ maxActive: 3 }), state: state({ active: 1 }), now: new Date() });
+  assert.deepEqual(selected.map((j) => j.id), ["boosted", "high"]);
+  assert.deepEqual([...waiting.keys()].sort(), ["new", "old"]);
+});

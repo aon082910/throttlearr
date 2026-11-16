@@ -1,0 +1,14 @@
+{
+  "name": "throttlearr",
+  "version": "0.1.0",
+  "description": "A gate between Sonarr/Radarr and SABnzbd: holds grabs and feeds the download client a few at a time.",
+  "type": "module",
+  "license": "MIT",
+  "private": false,
+  "repository": { "type": "git", "url": "git+https://github.com/aon082910/throttlearr.git" },
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test --no-warnings \"test/*.test.js\""
+  }
+}
