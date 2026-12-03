@@ -355,3 +355,14 @@ test("the app sees the whole client queue, not a capped page, and the limit coun
   const one = await api(g.base, { mode: "queue", nzo_ids: held });
   assert.deepEqual(one.queue.slots.map((s) => s.nzo_id), [held]);
 });
+
+test("an error SABnzbd itself gives is passed on as it is, not as 'could not reach'", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  const r = await api(g.base, { mode: "retry", value: "SABnzbd_nzo_unknown" });
+  assert.deepEqual(r, { status: false, error: "not found" });
+  fake.state.down = true;
+  const r2 = await api(g.base, { mode: "retry", value: "SABnzbd_nzo_unknown" });
+  assert.match(r2.error, /could not reach the download client/);
+});

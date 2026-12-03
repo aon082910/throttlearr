@@ -16,7 +16,12 @@ export class Upstream {
   async #json(res) {
     if (!res.ok) throw new Error(`SABnzbd answered HTTP ${res.status}`);
     const body = await res.json();
-    if (body && body.status === false && body.error) throw new Error(`SABnzbd: ${body.error}`);
+    if (body && body.status === false && body.error) {
+      // SABnzbd answered and said no: not a connection problem. The handler passes its words to the app as they are.
+      const err = new Error(`SABnzbd: ${body.error}`);
+      err.sabError = body.error;
+      throw err;
+    }
     return body;
   }
 

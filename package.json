@@ -1,6 +1,6 @@
 {
   "name": "throttlearr",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A gate between Sonarr/Radarr and SABnzbd: holds grabs and feeds the download client a few at a time.",
   "type": "module",
   "license": "MIT",

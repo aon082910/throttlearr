@@ -199,6 +199,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
         }
       }
     } catch (err) {
+      if (err.sabError) return json({ status: false, error: err.sabError }, 200);
       return json({ status: false, error: `Throttlearr could not reach the download client: ${err.message}` }, 200);
     }
   };
