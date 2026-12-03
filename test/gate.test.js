@@ -337,3 +337,21 @@ test("retry: an expired job goes back to the hold; a rejected one is refused; a 
   const r3 = await api(g.base, { mode: "retry", value: id, apikey: "wrong" });
   assert.equal(r3.error, "API Key Incorrect");
 });
+
+test("the app sees the whole client queue, not a capped page, and the limit counts every job", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "8" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (let i = 0; i < 7; i++) fake.state.queue.push({ nzo_id: `SABnzbd_nzo_old${i}`, filename: `Old.${i}`, status: "Downloading", cat: "tv", mbleft: "10.00", mb: "10.00" });
+  await grab(g.base, "Eighth");                       // 7 + 1 = 8: still fits
+  const held = (await grab(g.base, "Ninth")).nzo_ids[0]; // over the limit: held
+  assert.equal(g.store.get(held).state, "held");
+  const q = await api(g.base, { mode: "queue", start: "0", limit: "0" });
+  assert.equal(q.queue.slots.length, 9);
+  assert.equal(q.queue.noofslots_total, 9);
+  assert.equal(fake.state.queueCalls.at(-1).limit, "0", "the app's limit reaches the client");
+  const page2 = await api(g.base, { mode: "queue", start: "5", limit: "5" });
+  assert.equal(page2.queue.slots.length, 3, "held jobs are not repeated on later pages");
+  const one = await api(g.base, { mode: "queue", nzo_ids: held });
+  assert.deepEqual(one.queue.slots.map((s) => s.nzo_id), [held]);
+});

@@ -19,7 +19,14 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
       return reply({ status: true, nzo_ids: [id] });
     }
     if (q.mode === "queue" && q.name === "delete") { state.queue = state.queue.filter((s) => !q.value.split(",").includes(s.nzo_id)); return reply({ status: true }); }
-    if (q.mode === "queue") return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(state.queue.length * 1000), mbleft: String(state.queue.length * 1000), noofslots: state.queue.length, slots: state.queue } });
+    if (q.mode === "queue") {
+      state.queueCalls = [...(state.queueCalls ?? []), q];
+      let slots = state.queue;
+      if (q.nzo_ids) slots = slots.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id));
+      const start = Number(q.start ?? 0), limit = Number(q.limit ?? 0);
+      const page = limit > 0 ? slots.slice(start, start + limit) : slots.slice(start);
+      return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(state.queue.length * 1000), mbleft: String(state.queue.length * 1000), noofslots: page.length, noofslots_total: state.queue.length, slots: page } });
+    }
     if (q.mode === "history") return reply({ history: { noofslots: state.history.length, slots: state.history } });
     if (q.mode === "retry") {
       const h = state.history.find((s) => s.nzo_id === q.value && s.status === "Failed");

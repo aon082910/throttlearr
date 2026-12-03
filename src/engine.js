@@ -55,8 +55,9 @@ export class Engine {
       const slots = q.slots ?? [];
       const sum = slots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0) * 1e6;
       const state = {
-        // A job the user paused by hand does not count as work the client is doing.
-        active: slots.filter((s) => s.status !== "Paused").length,
+        // A job the user paused by hand does not count as work the client is doing. The page may be shorter than the
+        // queue, so the total comes from the client's own count.
+        active: Math.max(slots.length, Number(q.noofslots_total) || 0) - slots.filter((s) => s.status === "Paused").length,
         bytesLeft: sum,
         addsLastHour: this.store.addsSince(Date.now() - HOUR),
         freeBytes: this.cfg.minFreeBytes !== null ? this.freeBytes(this.cfg.downloadPath) : null,

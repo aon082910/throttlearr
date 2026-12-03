@@ -66,10 +66,16 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
   });
 
   async function queue(q) {
-    const real = await upstream.queue().catch(() => null);
+    // Pass the app's own paging through: Sonarr and Radarr ask for the whole queue (limit=0), and a cap here would
+    // hide jobs beyond it, so the apps would lose track of them.
+    const paging = {};
+    for (const k of ["start", "limit", "nzo_ids", "cat", "category", "search"]) if (q[k] !== undefined && q[k] !== "") paging[k] = q[k];
+    if (paging.nzo_ids) paging.nzo_ids = paging.nzo_ids.split(",").map(toUpstream).join(",");
+    const real = await upstream.queue(paging).catch(() => null);
     const heldRows = store.inState("held");
     const slots = (real?.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
-    const held = heldRows.map((j, i) => heldSlot(j, slots.length + i));
+    // Held jobs are listed once, after the first page of real ones.
+    const held = Number(q.start ?? 0) > 0 ? [] : heldRows.map((j, i) => heldSlot(j, slots.length + i));
     const all = [...slots, ...held].filter((s) => !q.cat || String(s.cat) === q.cat);
     const heldBytes = heldRows.reduce((t, j) => t + (j.size ?? 0), 0);
     const base = real ?? { status: "Idle", paused: false, speed: "0", kbpersec: "0", diskspace1: "0", diskspace2: "0" };
@@ -83,7 +89,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
         size: human(total * 1e6),
         sizeleft: human(mbleft * 1e6),
         noofslots: all.length,
-        noofslots_total: all.length,
+        noofslots_total: Number(base.noofslots_total ?? (real?.slots ?? []).length) + held.length,
         slots: q.nzo_ids ? all.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id)) : all,
       },
     });

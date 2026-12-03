@@ -30,8 +30,9 @@ export class Upstream {
     return { status: res.status, type: res.headers.get("content-type") ?? "application/json", body: Buffer.from(await res.arrayBuffer()) };
   }
 
-  async queue() {
-    return (await this.call({ mode: "queue", limit: "5000" })).queue;
+  /** The real queue. Without a limit SABnzbd returns every job; the engine asks for a page and reads the totals. */
+  async queue(params = { limit: "5000" }) {
+    return (await this.call({ mode: "queue", ...params })).queue;
   }
   async history(params = {}) {
     return (await this.call({ mode: "history", ...params })).history;

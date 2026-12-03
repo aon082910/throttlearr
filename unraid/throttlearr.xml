@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-03</Date>
   <Changes>
+### 2026-12-03 (0.1.3)
+- Sonarr and Radarr now see the whole SABnzbd queue. Before, Throttlearr showed at most 5000 jobs, so the apps lost track of jobs beyond that. The job limit also counts every job in SABnzbd, not just the first 5000.
 ### 2026-12-03 (0.1.2)
 - Retry from Sonarr and Radarr now works. A download the real SABnzbd failed is retried there, and the app keeps seeing the same job id. A job that timed out while held goes back to the hold and is released by the normal rules. A job Throttlearr refused for its content is not retried (the same NZB would fail again), so the app searches for another release.
 ### 2026-12-03
