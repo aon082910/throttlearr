@@ -45,6 +45,15 @@ export class Upstream {
     return this.#json(await fetch(this.#endpoint(params), { method: "POST", body: form, signal: AbortSignal.timeout(60_000) }));
   }
 
+  /** mode=retry on a failed history job. SABnzbd answers {status, nzo_id}; the id may be a new one. */
+  async retry({ value, password, nzb }) {
+    const params = { mode: "retry", value, ...(password ? { password } : {}) };
+    if (!nzb) return this.call(params);
+    const form = new FormData();
+    form.append("nzbfile", new Blob([nzb], { type: "application/x-nzb" }), "retry.nzb");
+    return this.#json(await fetch(this.#endpoint(params), { method: "POST", body: form, signal: AbortSignal.timeout(60_000) }));
+  }
+
   async addUrl({ url, nzbname, cat, priority, pp, script }) {
     const params = { mode: "addurl", name: url, nzbname, cat, priority, pp, script };
     for (const k of Object.keys(params)) if (params[k] === undefined || params[k] === null || params[k] === "") delete params[k];

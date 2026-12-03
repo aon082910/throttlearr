@@ -1,5 +1,5 @@
 // The front door: what Sonarr, Radarr and friends see. It speaks the SABnzbd API (GET/POST /api?mode=...).
-// Only the calls the apps really use are implemented; anything else is passed straight to the real SABnzbd.
+// Only the calls the apps really use are implemented; a short list of read-only calls is passed to the real SABnzbd.
 //
 // The one trick: a held job has an id Throttlearr invented. Once released, the real client gives it a different id.
 // We remember the pair, and swap ids in both directions, so the app sees the SAME id for the job from start to finish.
@@ -132,6 +132,22 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
   }
 
   /**
+   * mode=retry: the app retries a failed download. A job that failed here is retried by Throttlearr itself; a job the
+   * real client failed is retried there under its real id, and if the client gives the retry a new id the pair is
+   * updated, so the app keeps seeing the id it already knows.
+   */
+  async function retry(q, nzb) {
+    const id = String(q.value ?? "");
+    if (!id) return json({ status: false, error: "No job given" });
+    const j = store.get(id);
+    if (j && j.state !== "released") return json(engine.retry(id, nzb));
+    const res = await upstream.retry({ value: toUpstream(id), password: q.password, nzb });
+    const newId = res?.nzo_id ?? null;
+    if (j && newId && newId !== j.upstream_id) store.update(j.id, { upstream_id: newId });
+    return json({ ...res, ...(newId ? { nzo_id: toApp(newId) } : {}) });
+  }
+
+  /**
    * @param {Record<string,string>} q   merged query + form fields
    * @param {Buffer|null} nzb           the uploaded file, for mode=addfile
    */
@@ -165,6 +181,8 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
           return q.name ? await queueAction(q) : await queue(q);
         case "history":
           return q.name ? await historyAction(q) : await history(q);
+        case "retry":
+          return await retry(q, nzb);
         default: {
           // Only read-only calls the apps use are forwarded, with the real client's own key. Everything else is refused,
           // so the front door cannot reach the real SABnzbd's config, shutdown or other add modes.

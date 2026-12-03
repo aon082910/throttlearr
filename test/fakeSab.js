@@ -21,6 +21,15 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
     if (q.mode === "queue" && q.name === "delete") { state.queue = state.queue.filter((s) => !q.value.split(",").includes(s.nzo_id)); return reply({ status: true }); }
     if (q.mode === "queue") return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(state.queue.length * 1000), mbleft: String(state.queue.length * 1000), noofslots: state.queue.length, slots: state.queue } });
     if (q.mode === "history") return reply({ history: { noofslots: state.history.length, slots: state.history } });
+    if (q.mode === "retry") {
+      const h = state.history.find((s) => s.nzo_id === q.value && s.status === "Failed");
+      if (!h) return reply({ status: false, error: "not found" });
+      state.history = state.history.filter((s) => s !== h);
+      const id = `SABnzbd_nzo_real${++state.seq}`; // SABnzbd may give the retried job a new id
+      state.queue.push({ nzo_id: id, filename: h.name, status: "Downloading", cat: h.category, mbleft: "1000.00", mb: "1000.00", priority: "Normal" });
+      state.retries = [...(state.retries ?? []), { q, file: chunks.length > 0 }];
+      return reply({ status: true, nzo_id: id });
+    }
     if (q.mode === "version") return reply({ version: "4.3.3" });
     if (q.mode === "get_config") return reply({ config: { misc: { complete_dir: "/downloads/complete" } } });
     reply({ status: false, error: "unsupported in fake" });
@@ -34,6 +43,12 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
     finishOne() {
       const s = state.queue.shift();
       if (s) state.history.unshift({ nzo_id: s.nzo_id, name: s.filename, status: "Completed", category: s.cat });
+      return s;
+    },
+    /** Pretend the oldest job failed in the client. */
+    failOne() {
+      const s = state.queue.shift();
+      if (s) state.history.unshift({ nzo_id: s.nzo_id, name: s.filename, status: "Failed", category: s.cat, fail_message: "Out of retention" });
       return s;
     },
     close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }),

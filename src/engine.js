@@ -234,6 +234,30 @@ export class Engine {
       return this.#release(j);
     });
   }
+  /**
+   * The app asks to retry a job that failed here (expired, or removed from history). If Throttlearr still has what it
+   * needs to send it (the URL, the held NZB, or a new NZB given with the retry), it goes back to the hold and is
+   * released by the normal rules. A job rejected for its content is not retried: the same NZB would fail again.
+   */
+  retry(id, nzb = null) {
+    const j = this.store.get(id);
+    if (!j) return { status: false, error: "No such job" };
+    if (j.state === "held" || j.state === "releasing") return { status: true, nzo_id: id };
+    if (j.state === "rejected" && !nzb) return { status: false, error: `Rejected by Throttlearr (${j.reason ?? "bad NZB"}); retrying the same NZB cannot help` };
+    if (j.kind === "file" && !nzb && !this.store.hasNzb(id)) return { status: false, error: "Throttlearr no longer has this NZB; search for the release again" };
+    if (nzb && this.cfg.inspect) {
+      const info = parseNzb(nzb.toString("utf8"));
+      const verdict = nzbVerdict(info, { minPayloadBytes: this.cfg.minPayloadBytes, rejectPassworded: this.cfg.rejectPassworded });
+      if (verdict) return { status: false, error: `Rejected by Throttlearr (${verdict.reason})` };
+      this.store.update(id, { size: payloadBytes(info) || j.size });
+    }
+    if (!this.store.transition(id, j.state, "held", { reason: "Retried", held_at: Date.now(), upstream_id: null, released_at: null })) return { status: false, error: "Job changed, try again" };
+    if (nzb) this.store.saveNzb(id, nzb);
+    this.store.event(id, "retry", j.name);
+    this.log("retry", j.name);
+    this.kick();
+    return { status: true, nzo_id: id };
+  }
   boost(id) {
     const j = this.store.get(id);
     if (!j || j.state !== "held") return false;

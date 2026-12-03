@@ -1,7 +1,7 @@
 // State lives in SQLite (node:sqlite, built into Node 22: no native module to compile, which keeps the image small).
 // A held job's NZB bytes are kept as a file next to the database; the row holds everything else.
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -69,6 +69,12 @@ export class Store {
   }
   nzb(id) {
     return readFileSync(join(this.heldDir, `${id}.nzb`));
+  }
+  hasNzb(id) {
+    return existsSync(join(this.heldDir, `${id}.nzb`));
+  }
+  saveNzb(id, nzb) {
+    writeFileSync(join(this.heldDir, `${id}.nzb`), nzb);
   }
   dropNzb(id) {
     rmSync(join(this.heldDir, `${id}.nzb`), { force: true });

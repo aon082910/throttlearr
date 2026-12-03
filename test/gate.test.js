@@ -274,3 +274,66 @@ test("a held job whose NZB file is missing fails alone and does not stall the ot
   await g.engine.tick();
   assert.equal(g.store.get(b).state, "released");
 });
+
+test("retry: a released job the client failed is retried there and keeps the id the app knows", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "First");
+  const id = (await grab(g.base, "Second")).nzo_ids[0];
+  fake.finishOne();
+  await g.engine.tick(); // Second is released now
+  const realBefore = g.store.get(id).upstream_id;
+  fake.failOne();
+  const failed = (await api(g.base, { mode: "history" })).history.slots.find((s) => s.nzo_id === id);
+  assert.equal(failed.status, "Failed");
+
+  const r = await api(g.base, { mode: "retry", value: id });
+  assert.equal(r.status, true);
+  assert.equal(r.nzo_id, id, "the app gets back the id it knows");
+  assert.equal(fake.state.retries[0].q.value, realBefore, "the client was asked with its own id");
+  assert.notEqual(g.store.get(id).upstream_id, realBefore, "the new client id is remembered");
+  const q = await api(g.base, { mode: "queue" });
+  assert.ok(q.queue.slots.some((s) => s.nzo_id === id && s.status === "Downloading"));
+});
+
+test("retry: a job that went straight through is passed to the client unchanged", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  const real = (await grab(g.base, "Direct")).nzo_ids[0];
+  fake.failOne();
+  const r = await api(g.base, { mode: "retry", value: real });
+  assert.equal(r.status, true);
+  assert.match(r.nzo_id, /^SABnzbd_nzo_real/);
+  assert.equal(fake.state.retries.length, 1);
+});
+
+test("retry: an expired job goes back to the hold; a rejected one is refused; a wrong key is refused", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1", MAX_HELD_HOURS: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "Fills.Slot");
+  const id = (await api(g.base, { mode: "addurl", name: "https://indexer.example/get/x.nzb", nzbname: "Url.Old", cat: "tv" })).nzo_ids[0];
+  g.store.update(id, { held_at: Date.now() - 2 * 3_600_000 });
+  await g.engine.tick();
+  assert.equal(g.store.get(id).state, "expired");
+
+  const r = await api(g.base, { mode: "retry", value: id });
+  assert.deepEqual(r, { status: true, nzo_id: id });
+  assert.equal(g.store.get(id).state, "held");
+  assert.equal(fake.state.retries, undefined, "the client was not asked");
+  fake.finishOne();
+  await g.engine.tick();
+  assert.equal(g.store.get(id).state, "released");
+  assert.equal(fake.state.adds.at(-1).q.name, "https://indexer.example/get/x.nzb");
+
+  const bad = (await grab(g.base, "Evil", { extra: [["install.exe", 1e6]] })).nzo_ids[0];
+  assert.equal(g.store.get(bad).state, "rejected");
+  const r2 = await api(g.base, { mode: "retry", value: bad });
+  assert.equal(r2.status, false);
+  assert.match(r2.error, /Rejected by Throttlearr/);
+
+  const r3 = await api(g.base, { mode: "retry", value: id, apikey: "wrong" });
+  assert.equal(r3.error, "API Key Incorrect");
+});
