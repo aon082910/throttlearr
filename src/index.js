@@ -27,6 +27,7 @@ server.listen(cfg.port, () => {
   log(`Throttlearr ${version} listening on :${cfg.port}, upstream ${cfg.upstreamUrl}`);
   log(`Limits: maxActive=${cfg.maxActive ?? "none"} maxGB=${cfg.maxActiveBytes ? cfg.maxActiveBytes / 1e9 : "none"} addsPerHour=${cfg.addsPerHour ?? "none"} windows=${cfg.windows.length || "always"}`);
   log("Open the web page to see the API key your apps must use.");
+  if (server.ui.password) log(`Web page login: user "${server.ui.user}", password "${server.ui.password}" (generated; set UI_USER and UI_PASSWORD to choose your own)`);
   engine.start();
 });
 

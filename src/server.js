@@ -30,6 +30,14 @@ export function createServer({ cfg, store, engine, upstream, version }) {
     apiKey = randomBytes(16).toString("hex");
     store.kvSet("apiKey", apiKey);
   }
+  // The web page shows the API key, so it is never open: with no UI_PASSWORD a random one is made once and kept in the database.
+  const uiUser = cfg.uiUser || "admin";
+  let uiPassword = cfg.uiPassword || store.kvGet("uiPassword");
+  const uiGenerated = !cfg.uiPassword;
+  if (!uiPassword) {
+    uiPassword = randomBytes(12).toString("hex");
+    store.kvSet("uiPassword", uiPassword);
+  }
   const sab = createSabHandler({ engine, store, upstream, cfg, getApiKey: () => apiKey });
 
   const send = (res, status, type, body) => {
@@ -39,10 +47,9 @@ export function createServer({ cfg, store, engine, upstream, version }) {
   const sendJson = (res, obj, status = 200) => send(res, status, "application/json", JSON.stringify(obj));
 
   const uiAllowed = (req) => {
-    if (!cfg.uiUser && !cfg.uiPassword) return true;
     const m = /^Basic (.+)$/.exec(req.headers.authorization ?? "");
     const [u, ...p] = m ? Buffer.from(m[1], "base64").toString().split(":") : [""];
-    return safeEq(u, cfg.uiUser) && safeEq(p.join(":"), cfg.uiPassword);
+    return safeEq(u, uiUser) && safeEq(p.join(":"), uiPassword);
   };
 
   const state = () => {
@@ -73,7 +80,7 @@ export function createServer({ cfg, store, engine, upstream, version }) {
     ].join("\n");
   };
 
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://x");
       const path = url.pathname;
@@ -134,4 +141,6 @@ export function createServer({ cfg, store, engine, upstream, version }) {
       sendJson(res, { status: false, error: err.message }, err.code === 413 ? 413 : 500);
     }
   });
+  server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
+  return server;
 }

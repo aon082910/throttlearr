@@ -19,7 +19,7 @@ Image: [allornothing/throttlearr](https://hub.docker.com/r/allornothing/throttle
 Then:
 
 1. Set `UPSTREAM_URL` and `UPSTREAM_API_KEY` to your real SABnzbd.
-2. Open `http://<server>:8085/` and copy the API key under *Connect your apps*.
+2. Open `http://<server>:8085/` and log in as `admin` with the password printed in the container log (or set `UI_USER`/`UI_PASSWORD`). Copy the API key under *Connect your apps*.
 3. In Sonarr/Radarr, edit your SABnzbd download client to use Throttlearr's host, port and that key.
 
 Tip: turn on **Dry run** first. Nothing is held, but the log shows what would have been.

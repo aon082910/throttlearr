@@ -30,8 +30,12 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Category>Downloaders: Tools:Utilities</Category>
   <ExtraSearchTerms>sonarr radarr lidarr readarr sabnzbd usenet nzb queue limit throttle gate proxy download client schedule arr</ExtraSearchTerms>
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
-  <Date>2026-11-16</Date>
+  <Date>2026-12-03</Date>
   <Changes>
+### 2026-12-03
+- 0.1.1 (security fixes): the web page is now always behind a login. If UI_PASSWORD is empty, a random password is made on first start, kept in /config and printed in the container log (user "admin" unless UI_USER is set).
+- Only the read-only SABnzbd calls the apps need are passed to the real SABnzbd; config, shutdown, restart and other modes are refused.
+- A held job whose NZB file is missing now fails on its own instead of stopping every other release.
 ### 2026-11-16
 - First release (0.1.0): SABnzbd front and back end, hold and release by job count, bytes left, adds per hour, schedule and free disk, NZB checks, web page, health and metrics.
   </Changes>
@@ -102,11 +106,11 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
 
   <Config Name="Web page user" Target="UI_USER" Default="" Mode=""
-          Description="Optional. Set both user and password to put the web page behind a login. The API for your apps is not affected."
+          Description="Web page login user (default admin). The web page is always behind a login. If you set no password, a random one is made on first start and printed in the container log. The API for your apps is not affected."
           Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Web page password" Target="UI_PASSWORD" Default="" Mode=""
-          Description="Optional password for the web page."
+          Description="Web page password. Leave empty to use the generated one shown in the container log."
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
   <Config Name="Dry run" Target="DRY_RUN" Default="false" Mode=""

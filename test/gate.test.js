@@ -224,13 +224,53 @@ test("old held jobs expire and show as Failed so the app can search again", asyn
 
 test("the web API refuses cross-site posts and /health stays up when SABnzbd is down", async (t) => {
   const fake = await startFakeSab();
-  const g = await boot(fake);
+  const g = await boot(fake, { env: { UI_USER: "u", UI_PASSWORD: "p" } });
   t.after(async () => { await g.close(); await fake.close(); });
-  const r = await fetch(`${g.base}/_/switch`, { method: "POST", body: JSON.stringify({ name: "paused", value: true }) });
+  const auth = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const r = await fetch(`${g.base}/_/switch`, { headers: auth, method: "POST", body: JSON.stringify({ name: "paused", value: true }) });
   assert.equal(r.status, 403);
   fake.state.down = true;
   await g.engine.tick();
   const h = await (await fetch(`${g.base}/health`)).json();
   assert.equal(h.status, "ok");
   assert.equal(h.upstream, false);
+});
+
+test("the web page is never open: no UI_PASSWORD means a generated login, and the API key needs it", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  assert.equal((await fetch(`${g.base}/_/state`)).status, 401);
+  assert.equal((await fetch(`${g.base}/`)).status, 401);
+  const pw = g.store.kvGet("uiPassword");
+  assert.ok(pw && pw.length >= 16);
+  const ok = await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).apiKey, "front");
+});
+
+test("unknown modes are refused, not passed to the real SABnzbd", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (const mode of ["shutdown", "set_config", "restart", "addlocalfile", "config"]) {
+    const r = await (await fetch(`${g.base}/api?mode=${mode}&output=json&apikey=front`)).json();
+    assert.equal(r.status, false, mode);
+  }
+  assert.equal((await (await fetch(`${g.base}/api?mode=get_config&output=json&apikey=front`)).json()).config.misc.complete_dir, "/downloads/complete");
+});
+
+test("a held job whose NZB file is missing fails alone and does not stall the others", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "Fills.Slot");
+  const a = (await grab(g.base, "Lost.File")).nzo_ids[0];
+  const b = (await grab(g.base, "Fine.File")).nzo_ids[0];
+  rmSync(join(g.dir, "held", `${a}.nzb`), { force: true });
+  fake.finishOne();
+  await g.engine.tick();
+  assert.equal(g.store.get(a).state, "rejected");
+  await g.engine.tick();
+  assert.equal(g.store.get(b).state, "released");
 });

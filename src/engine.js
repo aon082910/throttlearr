@@ -140,7 +140,18 @@ export class Engine {
   async #release(job) {
     if (!this.store.transition(job.id, "held", "releasing")) return false; // someone else got it
     try {
-      const nzb = job.kind === "file" ? this.store.nzb(job.id) : null;
+      let nzb = null;
+      if (job.kind === "file") {
+        try {
+          nzb = this.store.nzb(job.id);
+        } catch (err) {
+          if (err.code !== "ENOENT") throw err;
+          // The held file is gone. Retrying can never work and would block every other job, so fail this one only.
+          this.store.transition(job.id, "releasing", "rejected", { reason: "Held NZB file is missing" });
+          this.store.event(job.id, "error", `${job.name}: held NZB file is missing`);
+          return false;
+        }
+      }
       const res = await this.#forward(job, nzb);
       const upstreamId = res?.nzo_ids?.[0] ?? null;
       this.store.transition(job.id, "releasing", "released", { upstream_id: upstreamId, released_at: Date.now(), reason: null });
@@ -195,7 +206,7 @@ export class Engine {
         if (flags.paused && !flags.failOpen) return held.forEach((j) => setReason(j, "Releases are paused"));
         // Fail-open and dry-run both mean "act as if the gate were not there".
         if (flags.failOpen || flags.dryRun) {
-          for (const j of held.sort((a, b) => a.held_at - b.held_at)) await this.#release(j);
+          for (const j of held.sort((a, b) => a.held_at - b.held_at)) await this.#release(j).catch((e) => this.log("release-error", j.name, e.message));
           return;
         }
         const { state, paused } = await this.measure();
@@ -204,7 +215,10 @@ export class Engine {
         const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });
         const byId = new Map(held.map((j) => [j.id, j]));
         for (const [id, reason] of waiting) setReason(byId.get(id), reason);
-        for (const s of selected) await this.#release(byId.get(s.id));
+        for (const s of selected) {
+          const j = byId.get(s.id);
+          await this.#release(j).catch((e) => this.log("release-error", j.name, e.message));
+        }
       } catch (err) {
         for (const j of this.store.inState("held")) if (j.reason !== "Download client unreachable") this.store.update(j.id, { reason: "Download client unreachable" });
         this.log("tick-error", err.message);

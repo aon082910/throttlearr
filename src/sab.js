@@ -7,6 +7,7 @@
 const PRIORITY_TEXT = { "-100": "Default", "-2": "Paused", "-1": "Low", "0": "Normal", "1": "High", "2": "Force" };
 const mb = (b) => ((b ?? 0) / 1e6).toFixed(2);
 const human = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
+const PASS_MODES = new Set(["version", "get_cats", "get_config", "fullstatus", "qstatus", "auth", "server_stats", "get_scripts"]);
 const json = (obj, status = 200) => ({ status, type: "application/json", body: Buffer.from(JSON.stringify(obj)) });
 
 export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
@@ -165,7 +166,9 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
         case "history":
           return q.name ? await historyAction(q) : await history(q);
         default: {
-          // version, get_config, get_cats, fullstatus, qstatus, ...: the real client answers, with its own key.
+          // Only read-only calls the apps use are forwarded, with the real client's own key. Everything else is refused,
+          // so the front door cannot reach the real SABnzbd's config, shutdown or other add modes.
+          if (!PASS_MODES.has(q.mode)) return json({ status: false, error: "Not supported by Throttlearr" });
           const { apikey, ...params } = q;
           const r = await upstream.raw(params);
           return { status: r.status, type: r.type, body: r.body };
