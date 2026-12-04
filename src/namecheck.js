@@ -8,14 +8,15 @@ const YEAR = /(?:^|[\s([-])((?:19|20)\d{2})(?=[\s)\]-]|$)/g;
 // Words that start the technical part of a name when it has no year.
 const TECH = /\s(?:2160p|1080p|1080i|720p|576p|480p|4k|uhd|bluray|blu ray|bdrip|brrip|webrip|web dl|web|hdtv|dvdrip|dvd|remux|x264|x265|h264|h265|hevc|german|french|multi|dual|dl|subbed|dubbed|proper|repack|extended|unrated|complete)(?:\s|$)/i;
 
+const SPELLING = { judgement: "judgment", colour: "color", theatre: "theater" };
 const ROMAN = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10" };
 
 /**
  * A title reduced for comparing: lowercase, no accents, "%" as "percent", Roman numbers as digits, no leading
  * "the"/"a"/"an", no "and"/"&", then all spaces and punctuation removed ("1-Ichi" = "1Ichi", "After.Life" = "Afterlife").
  */
-export function normTitle(s) {
-  const words = String(s ?? "")
+export function normTitle(s, { dropNumbers = false } = {}) {
+  let words = String(s ?? "")
     .replace(/[\u00c6\u00e6]/g, "ae")
     .replace(/[\u0152\u0153]/g, "oe")
     .normalize("NFKD")
@@ -27,21 +28,24 @@ export function normTitle(s) {
     .split(/[^a-z0-9]+/)
     .filter(Boolean)
     .map((w) => ROMAN[w] ?? w)
+    .map((w) => SPELLING[w] ?? w)
     .filter((w) => w !== "and");
+  // Sequel numbers and "part": "Death Race 3 Inferno" = "Death Race: Inferno", "Henry II ..." = "Henry: ..., Part 2".
+  if (dropNumbers) words = words.filter((w) => w !== "part" && !/^\d{1,2}$/.test(w));
   if (words.length > 1 && ["the", "a", "an"].includes(words[0])) words.shift();
   return words.join("");
 }
 
 /** The names a target may go by: its title, original title, and each side of a "Main: Subtitle" title. */
-function targetNames(target) {
+function targetNames(target, opts) {
   const out = new Set();
   for (const t of [target.title, target.originalTitle]) {
     if (!t) continue;
-    out.add(normTitle(t));
+    out.add(normTitle(t, opts));
     const [main, ...rest] = String(t).split(/:\s+/);
     if (rest.length) {
-      out.add(normTitle(main));
-      out.add(normTitle(rest.join(" ")));
+      out.add(normTitle(main, opts));
+      out.add(normTitle(rest.join(" "), opts));
     }
   }
   out.delete("");
@@ -75,10 +79,13 @@ export function nameVerdict(release, target) {
   if (!target?.title) return null;
   const p = parseMovieName(release);
   if (!p.title) return null;
-  const want = targetNames(target);
-  // "Title AKA Other Title": either name may be the one the app knows.
-  const got = p.title.split(/\s+aka\s+/i).map(normTitle).filter(Boolean);
-  const titleOk = got.some((g) => want.has(g));
+  // "Title AKA Other Title": either name may be the one the app knows. Compared as they are, then without numbers.
+  const parts = p.title.split(/\s+aka\s+/i);
+  const same = (opts) => {
+    const want = targetNames(target, opts);
+    return parts.map((x) => normTitle(x, opts)).some((g) => g && want.has(g));
+  };
+  const titleOk = same() || same({ dropNumbers: true });
   const yearOk = !p.year || !target.year || Math.abs(p.year - target.year) <= 1;
   const label = `${target.title}${target.year ? ` (${target.year})` : ""}`;
   if (!yearOk) return { kind: "year", reason: `Name says ${p.year}, the app grabbed it for ${label}` };

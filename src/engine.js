@@ -208,6 +208,17 @@ export class Engine {
       const id = newId();
       const job = { id, kind: payload.nzb ? "file" : "url", url: payload.url ?? null, size: null, state: "held", ...meta };
 
+      // 0. The same release name was refused by the name check before (the app found it again on another indexer,
+      //    which its blocklist does not cover): refuse it at once, so the app blocklists this copy too.
+      const before = this.cfg.nameCheck === "reject" && meta.name && meta.name !== "download" ? this.store.nameRejected(meta.name) : null;
+      if (before) {
+        this.store.insert({ ...job, state: "rejected", reason: before.reason, name_check: before.name_check });
+        this.store.event(id, "rejected", `${job.name}: refused before (${before.reason.slice(12)})`);
+        this.counters.rejected++;
+        this.counters.nameMismatch++;
+        return { status: true, nzo_ids: [id] };
+      }
+
       // 1. Look inside the NZB. A bad one never reaches the client; the app is told it "failed", so it blocklists the
       //    release and searches for another (it reads the failure from the history list).
       if (payload.nzb && this.cfg.inspect) {

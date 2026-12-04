@@ -27,6 +27,15 @@ test("parses title and year from release names", () => {
   assert.equal(normTitle("Æon Flux"), normTitle("Aeon Flux"));
 });
 
+test("sequel numbers, Part N and spelling do not count as a different film (found live)", () => {
+  const ok = (release, title, year) => assert.equal(nameVerdict(release, { title, year }), null, release);
+  ok("Death.Race.3.Inferno.2013.Bluray.1080p.x264-mac", "Death Race: Inferno", 2013);
+  ok("Henry.II.Portrait.of.a.Serial.Killer.1996.720p.BluRay.x264-GUACAMOLE", "Henry: Portrait of a Serial Killer, Part 2", 1996);
+  ok("The.Matrix.2.Reloaded.2003.1080p.BluRay", "The Matrix Reloaded", 2003);
+  ok("Terminator.2.Judgement.Day.1991.Extended.REMASTERED.1080p.BluRay", "Terminator 2: Judgment Day", 1991);
+  assert.ok(nameVerdict("Matrix.2.Reloaded.2003.German.AC3.DL.1080p", { title: "Ab durch die Hecke", year: 2003 }));
+});
+
 test("the reviewed bad Radarr grabs are flagged, except the same film under an AKA or short title", () => {
   const rows = load("namecheck-reject.jsonl");
   const passed = rows.filter((r) => !judge(r)).map((r) => r.release.slice(0, 20));
@@ -39,7 +48,7 @@ test("grabs that matched in the review rarely raise a warning (negative control)
   const rows = load("namecheck-pass.jsonl");
   const flagged = rows.filter(judge);
   // 25 of 624: mostly German titles and real mix-ups ("Adam and Steve" for "Adam and Eve"); some number words.
-  assert.ok(flagged.length <= 30, `${flagged.length} of ${rows.length} flagged`);
+  assert.ok(flagged.length <= 20, `${flagged.length} of ${rows.length} flagged`);
   assert.equal(judge({ release: "The.Surfer.2024.PROPER.1080p", target_title: "The Surfer", target_year: 2025 }), null, "a year off by one is fine");
 });
 
@@ -113,6 +122,12 @@ test("reject mode refuses a mismatch (the app sees it failed) and waits for the 
   assert.equal(g.store.get(unknown).name_check, "none");
   assert.equal(g.store.get(unknown).state, "released");
   assert.equal(fake.state.adds.length, 1);
+
+  // The same release found again on another indexer: refused at once, without asking Radarr.
+  const again = await g.add("101.Dalmatians.1961.1080p.Bluray.x264-RetroPeeps");
+  assert.notEqual(again, bad);
+  assert.equal(g.store.get(again).state, "rejected");
+  assert.match(g.store.get(again).reason, /Name check: Name says 1961/);
 });
 
 test("a Radarr that is down never blocks releases, and the Radarr key is not editable or exported", async (t) => {

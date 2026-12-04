@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.2.1)
+- Name check: sequel numbers and "Part N" no longer count as another film ("Death Race 3 Inferno" for Death Race: Inferno), nor does "Judgement" for "Judgment".
+- With NAME_CHECK=reject, a release name refused before is refused at once when the app grabs it again from another indexer.
 ### 2026-12-04 (0.2.0)
 - New: name check for movies. With RADARR_URL and RADARR_API_KEY set, each held movie grab is compared with the movie Radarr grabbed it for (title and year). NAME_CHECK=warn (default) marks a mismatch on the web page and in alerts; reject refuses it so Radarr blocklists it and searches again. Grabs sent straight to SABnzbd are not checked.
 ### 2026-12-04 (0.1.9)

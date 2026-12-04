@@ -120,6 +120,10 @@ export class Store {
     const q = states.map(() => "?").join(",");
     return this.db.prepare(`SELECT * FROM jobs WHERE state IN (${q}) ORDER BY created`).all(...states);
   }
+  /** The latest job with this name refused by the name check, if any (the same release from another indexer). */
+  nameRejected(name) {
+    return this.db.prepare("SELECT * FROM jobs WHERE name = ? AND reason LIKE 'Name check:%' ORDER BY created DESC LIMIT 1").get(name) ?? null;
+  }
   /** A held job with this name and category, if any (duplicate grabs). */
   heldTwin(name, cat) {
     return this.db.prepare("SELECT * FROM jobs WHERE state = 'held' AND name = ? AND cat IS ? ORDER BY created LIMIT 1").get(name, cat ?? null) ?? null;
