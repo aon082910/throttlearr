@@ -96,6 +96,11 @@ test("warn mode marks a mismatched held grab and still releases it", async (t) =
   assert.equal(g.engine.counters.nameMismatch, 1);
   await g.engine.tick();
   assert.equal(radarr.calls.length, 2, "a checked job is not looked up again");
+  // Switched to reject: the job warned about earlier is checked again and refused.
+  g.cfg.nameCheck = "reject";
+  await g.engine.tick();
+  assert.equal(g.store.get(bad).state, "rejected");
+  g.cfg.nameCheck = "warn";
   g.engine.setFlag("paused", false);
   await g.engine.tick();
   assert.equal(g.store.heldCount(), 0, "warn never blocks a release");

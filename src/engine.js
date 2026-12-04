@@ -337,7 +337,9 @@ export class Engine {
   async checkNames() {
     const cfg = this.cfg;
     if (cfg.nameCheck === "off" || !cfg.radarrUrl || !cfg.radarrKey) return;
-    const todo = this.store.inState("held").filter((j) => j.name_check === null && j.name_tries < NAME_TRIES).slice(0, NAME_BATCH);
+    // In reject mode, jobs only warned about earlier (the mode was warn then) are checked again, so they are refused.
+    const again = (j) => cfg.nameCheck === "reject" && j.name_check?.startsWith("warn");
+    const todo = this.store.inState("held").filter((j) => (j.name_check === null && j.name_tries < NAME_TRIES) || again(j)).slice(0, NAME_BATCH);
     for (const j of todo) {
       let grab = null;
       try {
@@ -411,7 +413,7 @@ export class Engine {
         if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
         // With NAME_CHECK=reject a job is not released before its check has run (or given up after NAME_TRIES).
         const waitName = this.cfg.nameCheck === "reject" && this.cfg.radarrUrl && this.cfg.radarrKey;
-        const ready = waitName ? held.filter((j) => j.name_check !== null || j.name_tries >= NAME_TRIES) : held;
+        const ready = waitName ? held.filter((j) => (j.name_check !== null && !j.name_check.startsWith("warn")) || (j.name_check === null && j.name_tries >= NAME_TRIES)) : held;
         for (const j of held) if (!ready.includes(j)) setReason(j, "Waiting for the name check");
         const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
         const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });

@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.2.2)
+- Name check: after switching from warn to reject, held jobs that were only warned about are checked again and refused.
 ### 2026-12-04 (0.2.1)
 - Name check: sequel numbers and "Part N" no longer count as another film ("Death Race 3 Inferno" for Death Race: Inferno), nor does "Judgement" for "Judgment".
 - With NAME_CHECK=reject, a release name refused before is refused at once when the app grabs it again from another indexer.
