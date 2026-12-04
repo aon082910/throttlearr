@@ -30,8 +30,11 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Category>Downloaders: Tools:Utilities</Category>
   <ExtraSearchTerms>sonarr radarr lidarr readarr sabnzbd usenet nzb queue limit throttle gate proxy download client schedule arr</ExtraSearchTerms>
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
-  <Date>2026-12-03</Date>
+  <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.1.5)
+- Sonarr and Radarr no longer lose track of a job that waits more than a week in SABnzbd. Throttlearr now keeps the link between the job id the app knows and the real SABnzbd id until the app deletes the job.
+- When SABnzbd cannot be reached, the apps now get an error instead of a queue that is missing every released job.
 ### 2026-12-03 (0.1.4)
 - When SABnzbd refuses a request (for example a retry of a job that has not failed yet), the app now sees SABnzbd's own message instead of "could not reach the download client".
 ### 2026-12-03 (0.1.3)
