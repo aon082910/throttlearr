@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -51,6 +51,7 @@ export function editableValues(cfg) {
     MAX_HELD_HOURS: String(cfg.maxHeldMs / 3_600_000),
     MIN_NZB_MB: String(cfg.minPayloadBytes / 1e6),
     ALERT_HELD: n(cfg.alertHeld),
+    NAME_CHECK: cfg.nameCheck,
   };
 }
 
@@ -77,6 +78,8 @@ export function loadConfig(env = process.env) {
   const upstreamUrl = (env.UPSTREAM_URL ?? "").replace(/\/+$/, "");
   const webhookUrl = (env.WEBHOOK_URL ?? "").trim();
   if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) throw new Error(`WEBHOOK_URL must start with http:// or https://`);
+  const radarrUrl = (env.RADARR_URL ?? "").trim().replace(/\/+$/, "");
+  if (radarrUrl && !/^https?:\/\//i.test(radarrUrl)) throw new Error(`RADARR_URL must start with http:// or https://`);
   const cfg = {
     port: num("PORT", 8085),
     configDir: env.CONFIG_DIR ?? "/config",
@@ -111,13 +114,18 @@ export function loadConfig(env = process.env) {
     inspectUrls: bool("INSPECT_URLS", true), // fetch an NZB given by URL, so it is checked and sized like an upload
     webhookUrl,
     alertHeld: limit("ALERT_HELD", 0),
+    // Name check (movies): compare a held grab's name with the movie Radarr grabbed it for. warn = note it on the web
+    // page and alert; reject = refuse it (Radarr blocklists it and searches again); off. Needs RADARR_URL and key.
+    nameCheck: oneOf("NAME_CHECK", ["off", "warn", "reject"], "warn"),
+    radarrUrl,
+    radarrKey: env.RADARR_API_KEY ?? "",
   };
   // Kept (not enumerable, never sent anywhere) so saved web-page settings can be laid over the same environment.
   Object.defineProperty(cfg, "env", { value: env, enumerable: false });
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

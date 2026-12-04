@@ -85,7 +85,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       upstream: { url: cfg.upstreamUrl, ...engine.last },
       // In the order they will be released, so the position shown is the real place in line.
       held: store.inState("held")
-        .map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority === -100 ? 0 : j.priority, boost: j.boost, heldAt: j.held_at, since: j.held_at, reason: j.reason }))
+        .map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority === -100 ? 0 : j.priority, boost: j.boost, heldAt: j.held_at, since: j.held_at, reason: j.reason, nameCheck: j.name_check?.startsWith("warn") ? j.name_check.slice(6) : null }))
         .sort(releaseOrder)
         .map((j, i) => ({ ...j, position: i + 1 })),
       countMode: cfg.countMode,
@@ -108,6 +108,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       ...counter("rejected_total", "NZBs refused by the checks since start", c.rejected),
       ...counter("expired_total", "Held jobs given up on since start", c.expired),
       ...counter("duplicates_total", "Grabs answered with an already held job since start", c.duplicates),
+      ...counter("name_mismatch_total", "Held movie grabs whose name did not match the movie in Radarr since start", c.nameMismatch),
       ...counter("url_fetch_failed_total", "NZB URLs that could not be fetched for checking since start", c.urlFetchFailed),
       "# TYPE throttlearr_held_bytes gauge", `throttlearr_held_bytes ${rows.reduce((t, j) => t + (j.size ?? 0), 0)}`,
       "# TYPE throttlearr_oldest_held_seconds gauge", `throttlearr_oldest_held_seconds ${oldest === Infinity ? 0 : Math.round((Date.now() - oldest) / 1000)}`,

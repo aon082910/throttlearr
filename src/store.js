@@ -40,6 +40,11 @@ export class Store {
       this.db.exec("ALTER TABLE jobs ADD COLUMN in_client INTEGER NOT NULL DEFAULT 0");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS jobs_in_client ON jobs(in_client) WHERE in_client = 1");
+    // 0.2.0: name check result for a held job (null = not checked yet, "ok", "none" = app has no record, or
+    // "warn: <reason>") and how many lookups were tried.
+    const cols = this.db.prepare("PRAGMA table_info(jobs)").all().map((c) => c.name);
+    if (!cols.includes("name_check")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_check TEXT");
+    if (!cols.includes("name_tries")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_tries INTEGER NOT NULL DEFAULT 0");
   }
 
   kvGet(k, def = null) {

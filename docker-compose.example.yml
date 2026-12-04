@@ -21,6 +21,9 @@ services:
       # MIN_FREE_GB: "100"                     # needs the downloads folder mounted below
       # CATEGORY_LIMITS: "tv=10, movies=5"     # jobs per category
       # WEBHOOK_URL: "https://discord.com/api/webhooks/..."   # alerts
+      # RADARR_URL: "http://radarr:7878"       # name check for held movie grabs
+      # RADARR_API_KEY: "..."
+      # NAME_CHECK: "warn"                     # warn, reject or off
       TZ: "America/New_York"
     volumes:
       - ./throttlearr-config:/config

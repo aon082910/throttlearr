@@ -32,7 +32,7 @@
   .tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
   .tools input, .tools select { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; font-size:13px; }
   .tools input[type=search] { flex:1; min-width:180px; }
-  td.c, th.c { width:24px; } td.pos { color:var(--mut); width:34px; }
+  td.c, th.c { width:24px; } td.pos { color:var(--mut); width:34px; } div.warn { color:#d9822b; font-size:13px; }
   .row { display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
 </style>
 </head>
@@ -102,6 +102,7 @@ const FIELDS = [
   ["MAX_ACTIVE", "Max jobs in SABnzbd"], ["MAX_ACTIVE_GB", "Max GB left to download"], ["ADDS_PER_HOUR", "Adds per hour"],
   ["MIN_FREE_GB", "Minimum free disk GB"], ["SCHEDULE", "Allowed hours (mon-fri 21:00-07:00)"], ["CATEGORY_LIMITS", "Jobs per category (tv=10, movies=5)"],
   ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],
+  ["NAME_CHECK", "Name check vs Radarr (off, warn, reject)"],
 ];
 let editing = false;
 function renderSettings(st) {
@@ -186,6 +187,7 @@ function renderHeld(s) {
     cb.onchange = () => { cb.checked ? selected.add(j.id) : selected.delete(j.id); $("selN").textContent = selected.size ? selected.size + " selected" : ""; };
     const c0 = el("td", undefined, "c"); c0.append(cb);
     r.append(c0, el("td", String(j.position), "pos"), el("td", j.name, "n"), el("td", j.cat || "*"), el("td", (PRIO[String(j.priority)] || "Normal") + (j.boost ? " +" + j.boost : "")), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
+    if (j.nameCheck) { const w = el("div", "Name check: " + j.nameCheck, "warn"); r.lastChild.append(w); }
     const a = el("td"); const rel = el("button", "Release now"); rel.onclick = () => post(`/_/jobs/${j.id}/release`);
     const bo = el("button", "Move up"); bo.onclick = () => post(`/_/jobs/${j.id}/boost`);
     const rm = el("button", "Remove"); rm.onclick = () => confirm("Remove this held job? The app will see it as gone.") && post(`/_/jobs/${j.id}/remove`);

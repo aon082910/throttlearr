@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.2.0)
+- New: name check for movies. With RADARR_URL and RADARR_API_KEY set, each held movie grab is compared with the movie Radarr grabbed it for (title and year). NAME_CHECK=warn (default) marks a mismatch on the web page and in alerts; reject refuses it so Radarr blocklists it and searches again. Grabs sent straight to SABnzbd are not checked.
 ### 2026-12-04 (0.1.9)
 - New: SEND_PRIORITY gives every job Throttlearr sends one SABnzbd priority (high, normal or low). With COUNT_MODE=own and a backlog in SABnzbd, set it to high so Throttlearr's jobs download first instead of waiting behind the backlog.
 ### 2026-12-04 (0.1.8)
@@ -149,6 +151,18 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Alert when this many are held" Target="ALERT_HELD" Default="0" Mode=""
           Description="Optional: send one alert when the held count reaches this number. 0 = off. Needs the webhook above."
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+
+  <Config Name="Radarr URL (name check)" Target="RADARR_URL" Default="" Mode=""
+          Description="Optional: Radarr's address, e.g. http://192.168.1.10:7878. With the key below, each held movie grab is compared with the movie Radarr grabbed it for."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Radarr API key (name check)" Target="RADARR_API_KEY" Default="" Mode=""
+          Description="Optional: Radarr's API key (Settings, General). Only used to read Radarr's history."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Name check" Target="NAME_CHECK" Default="warn" Mode=""
+          Description="warn = mark a held movie grab whose name does not match its movie (web page and alerts). reject = refuse it, so Radarr blocklists it and searches again. off = no check. Needs the Radarr URL and key."
+          Type="Variable" Display="advanced" Required="false" Mask="false">warn</Config>
 
   <Config Name="Force priority skips hold" Target="BYPASS_FORCE" Default="true" Mode=""
           Description="Jobs sent with SABnzbd's Force priority are never held (true or false)."

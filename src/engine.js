@@ -4,10 +4,14 @@ import { statfsSync } from "node:fs";
 import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
+import { nameVerdict } from "./namecheck.js";
 
 const HOUR = 3_600_000;
 const MEASURE_CACHE_MS = 5_000; // a burst of grabs (a season search) reuses one reading of the client
 const PAUSED_PAGE = "1000";
+const NAME_TRIES = 3; // lookups (one per tick) before a grab the app has no record of is let go unchecked
+const NAME_BATCH = 25; // lookups per tick at most
+const NAME_TIMEOUT_MS = 5_000;
 
 /** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
 async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
@@ -41,7 +45,7 @@ export class Engine {
   constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {}, notify = { push() {} }, fetchFn = fetch }) {
     Object.assign(this, { cfg, store, upstream, now, freeBytes, log, notify, fetchFn });
     // Counted since start (Prometheus copes with the reset on restart).
-    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0 };
+    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0, nameMismatch: 0 };
     this.heldAlerted = false;
     this.chain = Promise.resolve();
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
@@ -314,7 +318,54 @@ export class Engine {
   }
 
   /** The periodic pass: expire old jobs, then release what the rules allow. */
-  tick() {
+  /**
+   * Name check: look up each new held job in Radarr's history (by the id Throttlearr gave it) and compare the release
+   * name with the movie. Runs outside the queue lock and never blocks a release on an error: a failed lookup only
+   * counts as a try. Jobs sent straight to the client are not held, so they are not checked.
+   */
+  async checkNames() {
+    const cfg = this.cfg;
+    if (cfg.nameCheck === "off" || !cfg.radarrUrl || !cfg.radarrKey) return;
+    const todo = this.store.inState("held").filter((j) => j.name_check === null && j.name_tries < NAME_TRIES).slice(0, NAME_BATCH);
+    for (const j of todo) {
+      let grab = null;
+      try {
+        const url = `${cfg.radarrUrl}/api/v3/history?downloadId=${encodeURIComponent(j.id)}&includeMovie=true&pageSize=10`;
+        const res = await this.fetchFn(url, { headers: { "X-Api-Key": cfg.radarrKey }, signal: AbortSignal.timeout(NAME_TIMEOUT_MS) });
+        if (!res.ok) throw new Error(`Radarr answered ${res.status}`);
+        const body = await res.json();
+        grab = (body.records ?? body ?? []).find((r) => r.eventType === "grabbed" && r.movie) ?? null;
+      } catch (err) {
+        this.log("name-check", j.name, err.message);
+      }
+      if (!grab) {
+        const tries = j.name_tries + 1;
+        this.store.update(j.id, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
+        continue;
+      }
+      const m = grab.movie;
+      const verdict = nameVerdict(j.name, { title: m.title, originalTitle: m.originalTitle, year: m.year });
+      if (!verdict) {
+        this.store.update(j.id, { name_check: "ok", name_tries: j.name_tries + 1 });
+        continue;
+      }
+      if (cfg.nameCheck === "reject" && this.store.transition(j.id, "held", "rejected", { reason: `Name check: ${verdict.reason}`, name_check: `warn: ${verdict.reason}` })) {
+        this.store.dropNzb(j.id);
+        this.store.event(j.id, "rejected", `${j.name}: ${verdict.reason}`);
+        this.counters.rejected++;
+        this.counters.nameMismatch++;
+        this.notify.push("rejected", `Refused ${j.name}: ${verdict.reason}`);
+      } else {
+        this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_tries: j.name_tries + 1 });
+        this.store.event(j.id, "name-check", `${j.name}: ${verdict.reason}`);
+        this.counters.nameMismatch++;
+        this.notify.push("name-check", `Name check: ${j.name}: ${verdict.reason}`);
+      }
+    }
+  }
+
+  async tick() {
+    await this.checkNames().catch((err) => this.log("name-check", err.message));
     return this.#serial(async () => {
       const now = Date.now();
       if (this.cfg.maxHeldMs > 0) {
@@ -347,7 +398,11 @@ export class Engine {
         }
         const { state, paused } = await this.measure();
         if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
-        const view = held.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
+        // With NAME_CHECK=reject a job is not released before its check has run (or given up after NAME_TRIES).
+        const waitName = this.cfg.nameCheck === "reject" && this.cfg.radarrUrl && this.cfg.radarrKey;
+        const ready = waitName ? held.filter((j) => j.name_check !== null || j.name_tries >= NAME_TRIES) : held;
+        for (const j of held) if (!ready.includes(j)) setReason(j, "Waiting for the name check");
+        const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
         const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });
         const byId = new Map(held.map((j) => [j.id, j]));
         for (const [id, reason] of waiting) setReason(byId.get(id), reason);
