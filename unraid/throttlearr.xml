@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.3.5)
+- Name check: fewer false refusals. Edition words before the year (LIMITED, DOCU, UNRATED), a "Somebody Presents" start, and, in releases with a language tag (German, DL, French...), a translated title after the original one ("Andre Die kleine Robbe" for Andre) now count as the same film. A different year or a different title is still refused.
 ### 2026-12-04 (0.3.4)
 - web-login.txt can be opened over the appdata share (mode 640 instead of 600).
 ### 2026-12-04 (0.3.3)

@@ -8,6 +8,18 @@ const YEAR = /(?:^|[\s([-])((?:19|20)\d{2})(?=[\s)\]-]|$)/g;
 // Words that start the technical part of a name when it has no year.
 const TECH = /\s(?:2160p|1080p|1080i|720p|576p|480p|4k|uhd|bluray|blu ray|bdrip|brrip|webrip|web dl|web|hdtv|dvdrip|dvd|remux|x264|x265|h264|h265|hevc|german|french|multi|dual|dl|subbed|dubbed|proper|repack|extended|unrated|complete)(?:\s|$)/i;
 
+// Edition and source words that can stand before the year ("How.To.Make.Money.Selling.Drugs.LIMITED.2012").
+const TAG_WORDS = new Set(["limited", "docu", "doku", "unrated", "extended", "remastered", "uncut", "dc", "proper", "repack", "internal", "festival", "stv", "theatrical", "criterion", "uncensored"]);
+// A language tag: the release carries a translated title after the original one ("Andre.Die.kleine.Robbe.1994.German.DL").
+const LANG = /(?:^|[.\s_-])(?:german|deutsch|french|truefrench|vff|vof|ita|italian|spanish|castellano|dutch|flemish|nordic|swedish|danish|norwegian|finnish|polish|russian|hindi|dl|multi|dual)(?=[.\s_-]|$)/i;
+
+/** The title words with edition tags at the end and a "Somebody Presents" start removed. */
+function cleanTitle(t) {
+  const words = String(t).replace(/^.*?\bpresents\s+/i, "").split(/\s+/);
+  while (words.length > 1 && TAG_WORDS.has(words[words.length - 1].toLowerCase())) words.pop();
+  return words.join(" ");
+}
+
 const SPELLING = { judgement: "judgment", colour: "color", theatre: "theater" };
 const ROMAN = { ii: "2", iii: "3", iv: "4", v: "5", vi: "6", vii: "7", viii: "8", ix: "9", x: "10" };
 
@@ -80,7 +92,7 @@ export function nameVerdict(release, target) {
   const p = parseMovieName(release);
   if (!p.title) return null;
   // "Title AKA Other Title": either name may be the one the app knows. Compared as they are, then without numbers.
-  const parts = p.title.split(/\s+aka\s+/i);
+  const parts = p.title.split(/\s+aka\s+/i).map(cleanTitle);
   const same = (opts) => {
     const want = targetNames(target, opts);
     return parts.map((x) => normTitle(x, opts)).some((g) => g && want.has(g));
@@ -89,7 +101,11 @@ export function nameVerdict(release, target) {
   // the whole title (of 2 words or more) ends the name.
   const full = [target.title, target.originalTitle].filter((t) => t && String(t).trim().split(/\s+/).length >= 2).map((t) => normTitle(t, { dropNumbers: true }));
   const prefixed = parts.some((x) => { const g = normTitle(x, { dropNumbers: true }); return full.some((f) => f && g.length > f.length && g.endsWith(f)); });
-  const titleOk = same() || same({ dropNumbers: true }) || prefixed;
+  // A release with a language tag often puts the translated title after the original one ("Andre Die kleine Robbe"
+  // for Andre): the name starting with the whole title is enough there.
+  const lang = LANG.test(String(release));
+  const translated = lang && parts.some((x) => { const g = normTitle(x); return [target.title, target.originalTitle].some((t) => { const f = t && normTitle(t); return f && f.length >= 4 && g.length > f.length && g.startsWith(f); }); });
+  const titleOk = same() || same({ dropNumbers: true }) || prefixed || translated;
   const yearOk = !p.year || !target.year || Math.abs(p.year - target.year) <= 1;
   const label = `${target.title}${target.year ? ` (${target.year})` : ""}`;
   if (!yearOk) return { kind: "year", reason: `Name says ${p.year}, the app grabbed it for ${label}` };

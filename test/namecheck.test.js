@@ -38,6 +38,21 @@ test("sequel numbers, Part N and spelling do not count as a different film (foun
   assert.ok(nameVerdict("Matrix.2.Reloaded.2003.German.AC3.DL.1080p", { title: "Ab durch die Hecke", year: 2003 }));
 });
 
+test("edition tags, a 'Presents' start and a translated title after the original are the same film (found live)", () => {
+  const ok = (release, title, year) => assert.equal(nameVerdict(release, { title, year }), null, release);
+  ok("How.To.Make.Money.Selling.Drugs.LIMITED.2012.720p.WEB-DL.DD.5.1.H.264", "How to Make Money Selling Drugs", 2012);
+  ok("How.to.Make.Money.Selling.Drugs.LIMITED.DOCU.2012.720p.WEB-DL.DD5.1", "How to Make Money Selling Drugs", 2012);
+  ok("Vectronic.Presents.Mary.2019.1080p.BluRay.x264.NL.Subs.Ingebakken", "Mary", 2019);
+  ok("Andre.Die.kleine.Robbe.1994.German.DL.1080p.HDTV.x264-NORETAiL", "Andre", 1994);
+  ok("Stephanie.Das.Boese.in.ihr.2017.GERMAN.DL.1080p.BluRay.x264-UNiVERSUM", "Stephanie", 2017);
+  ok("Demon.Disorder.Das.Boese.waechst.in.uns.2024.German.DL.1080p.BluRay", "The Demon Disorder", 2024);
+  ok("The.Good.Things.Devils.Do.Willkommen.zur.Blutnacht.2020.German.DL.1080p", "The Good Things Devils Do", 2020);
+  // Still refused: no language tag, a German title that does not start with the film's, or another year.
+  assert.ok(nameVerdict("Mary.Poppins.Returns.2018.1080p.BluRay", { title: "Mary", year: 2019 }));
+  assert.ok(nameVerdict("The.Ship.Das.Boese.lauert.unter.der.Oberflaeche.2019.German.DL.1080p", { title: "Mary", year: 2019 }));
+  assert.ok(nameVerdict("Andre.Die.kleine.Robbe.1994.German.DL.1080p", { title: "Andre", year: 2003 }));
+});
+
 test("the reviewed bad Radarr grabs are flagged, except the same film under an AKA or short title", () => {
   const rows = load("namecheck-reject.jsonl");
   const passed = rows.filter((r) => !judge(r)).map((r) => r.release.slice(0, 20));
@@ -49,8 +64,8 @@ test("the reviewed bad Radarr grabs are flagged, except the same film under an A
 test("grabs that matched in the review rarely raise a warning (negative control)", () => {
   const rows = load("namecheck-pass.jsonl");
   const flagged = rows.filter(judge);
-  // 25 of 624: mostly German titles and real mix-ups ("Adam and Steve" for "Adam and Eve"); some number words.
-  assert.ok(flagged.length <= 18, `${flagged.length} of ${rows.length} flagged`);
+  // 11 of 624 (0.3.5): mostly German titles with no shared start and real mix-ups ("Adam and Steve" for "Adam and Eve").
+  assert.ok(flagged.length <= 12, `${flagged.length} of ${rows.length} flagged`);
   assert.equal(judge({ release: "The.Surfer.2024.PROPER.1080p", target_title: "The Surfer", target_year: 2025 }), null, "a year off by one is fine");
 });
 
