@@ -17,6 +17,10 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     return j?.upstream_id ?? id;
   };
   const toApp = (upstreamId) => store.byUpstream(upstreamId)?.id ?? upstreamId;
+  /** The app deleted these from the client: the id link of a released job is no longer needed and may be pruned. */
+  const forgetReleased = (ids) => {
+    for (const id of ids) if (store.get(id)?.state === "released") store.update(id, { state: "removed" });
+  };
 
   const heldSlot = (j, index) => ({
     index,
@@ -71,14 +75,16 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     const paging = {};
     for (const k of ["start", "limit", "nzo_ids", "cat", "category", "search"]) if (q[k] !== undefined && q[k] !== "") paging[k] = q[k];
     if (paging.nzo_ids) paging.nzo_ids = paging.nzo_ids.split(",").map(toUpstream).join(",");
-    const real = await upstream.queue(paging).catch(() => null);
+    // If the client cannot be reached, say so (the handler turns the throw into a SABnzbd error). Answering with only
+    // the held jobs would make every released job vanish from the app's view.
+    const real = await upstream.queue(paging);
     const heldRows = store.inState("held");
-    const slots = (real?.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
+    const slots = (real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
     // Held jobs are listed once, after the first page of real ones.
     const held = Number(q.start ?? 0) > 0 ? [] : heldRows.map((j, i) => heldSlot(j, slots.length + i));
     const all = [...slots, ...held].filter((s) => !q.cat || String(s.cat) === q.cat);
     const heldBytes = heldRows.reduce((t, j) => t + (j.size ?? 0), 0);
-    const base = real ?? { status: "Idle", paused: false, speed: "0", kbpersec: "0", diskspace1: "0", diskspace2: "0" };
+    const base = real;
     const mbleft = Number(base.mbleft ?? 0) + heldBytes / 1e6;
     const total = Number(base.mb ?? 0) + heldBytes / 1e6;
     return json({
@@ -89,17 +95,17 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
         size: human(total * 1e6),
         sizeleft: human(mbleft * 1e6),
         noofslots: all.length,
-        noofslots_total: Number(base.noofslots_total ?? (real?.slots ?? []).length) + held.length,
+        noofslots_total: Number(base.noofslots_total ?? (real.slots ?? []).length) + held.length,
         slots: q.nzo_ids ? all.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id)) : all,
       },
     });
   }
 
   async function history(q) {
-    const real = await upstream.history({ limit: q.limit ?? "60", start: q.start ?? "0", ...(q.category ? { category: q.category } : {}) }).catch(() => null);
+    const real = await upstream.history({ limit: q.limit ?? "60", start: q.start ?? "0", ...(q.category ? { category: q.category } : {}) }); // unreachable: an error, as for the queue
     const local = store.inState("rejected", "expired").map(failedSlot).filter((s) => !q.category || s.category === q.category);
-    const slots = [...local, ...(real?.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }))];
-    return json({ history: { ...(real ?? { ppslots: 0, day_size: "0 B", week_size: "0 B", month_size: "0 B", total_size: "0 B" }), noofslots: slots.length, slots } });
+    const slots = [...local, ...(real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }))];
+    return json({ history: { ...real, noofslots: slots.length, slots } });
   }
 
   async function queueAction(q) {
@@ -113,6 +119,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
       }
       mine.forEach((id) => engine.remove(id));
       if (theirs.length) await upstream.call({ mode: "queue", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "1" });
+      forgetReleased(ids);
       return json({ status: true, nzo_ids: ids });
     }
     // pause / resume / priority on a held job has nothing to do at the client; on a real job it is forwarded.
@@ -133,8 +140,10 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
       store.inState("rejected", "expired").forEach((j) => store.update(j.id, { state: "removed" }));
       return json(await upstream.call({ mode: "history", name: "delete", value: q.value, del_files: q.del_files ?? "0" }));
     }
-    if (theirs.length) return json(await upstream.call({ mode: "history", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "0" }));
-    return json({ status: true });
+    if (!theirs.length) return json({ status: true });
+    const res = await upstream.call({ mode: "history", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "0" });
+    forgetReleased(ids);
+    return json(res);
   }
 
   /**

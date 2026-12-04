@@ -5,6 +5,9 @@ import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
+/** How long a released job's id link is kept if the app never deletes it. */
+export const RELEASED_KEEP_MS = 180 * 86_400_000;
+
 export const newId = () => `SABnzbd_nzo_${randomBytes(10).toString("hex")}`;
 
 export class Store {
@@ -105,13 +108,20 @@ export class Store {
     this.db.prepare(`UPDATE jobs SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`).run(...Object.values(fields), id);
   }
 
-  /** Forget old bookkeeping so the database does not grow for ever. */
+  /**
+   * Forget old bookkeeping so the database does not grow for ever.
+   * A released job is NOT forgotten after a week: its row is the only link between the id the app knows and the real
+   * client's id, and with a long backlog a job can sit in the client for weeks. It goes when the app deletes it from
+   * the queue or history (it becomes "removed"), or after RELEASED_KEEP_MS as a last resort.
+   */
   prune(now = Date.now()) {
     const week = now - 7 * 86_400_000;
     this.db.prepare("DELETE FROM adds WHERE ts < ?").run(now - 3_600_000 * 2);
     this.db.prepare("DELETE FROM events WHERE ts < ?").run(week);
-    for (const j of this.db.prepare("SELECT id FROM jobs WHERE state IN ('released','rejected','expired','removed') AND created < ?").all(week)) this.dropNzb(j.id);
-    this.db.prepare("DELETE FROM jobs WHERE state IN ('released','rejected','expired','removed') AND created < ?").run(week);
+    const old = `(state IN ('rejected','expired','removed') AND COALESCE(released_at, created) < ?) OR (state = 'released' AND COALESCE(released_at, created) < ?)`;
+    const args = [week, now - RELEASED_KEEP_MS];
+    for (const j of this.db.prepare(`SELECT id FROM jobs WHERE ${old}`).all(...args)) this.dropNzb(j.id);
+    this.db.prepare(`DELETE FROM jobs WHERE ${old}`).run(...args);
   }
 
   close() {

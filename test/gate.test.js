@@ -366,3 +366,42 @@ test("an error SABnzbd itself gives is passed on as it is, not as 'could not rea
   const r2 = await api(g.base, { mode: "retry", value: "SABnzbd_nzo_unknown" });
   assert.match(r2.error, /could not reach the download client/);
 });
+
+test("when SABnzbd is down, the queue and history calls give an error instead of a list without the released jobs", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "Sent");
+  await grab(g.base, "Held");
+  fake.state.down = true;
+  for (const mode of ["queue", "history"]) {
+    const r = await api(g.base, { mode });
+    assert.equal(r.status, false, mode);
+    assert.match(r.error, /could not reach the download client/);
+  }
+  fake.state.down = false;
+  assert.equal((await api(g.base, { mode: "queue" })).queue.noofslots, 2);
+});
+
+test("a released job keeps its id link past a week while the client still has it, and loses it once the app deletes it", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "First");
+  const held = (await grab(g.base, "Second")).nzo_ids[0];
+  fake.finishOne();
+  await g.engine.tick();
+  assert.equal(g.store.get(held).state, "released");
+
+  // Thirty days on, the job is still in the client: the app must still see the id it was given.
+  g.store.prune(Date.now() + 30 * 86_400_000);
+  const q = await api(g.base, { mode: "queue" });
+  assert.ok(q.queue.slots.some((s) => s.nzo_id === held), "the app still sees its own id");
+
+  // The app deletes it after import: the link is let go and pruned later.
+  fake.finishOne();
+  assert.equal((await api(g.base, { mode: "history", name: "delete", value: held })).status, true);
+  assert.equal(g.store.get(held).state, "removed");
+  g.store.prune(Date.now() + 8 * 86_400_000);
+  assert.equal(g.store.get(held), null);
+});

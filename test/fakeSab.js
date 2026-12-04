@@ -27,6 +27,7 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
       const page = limit > 0 ? slots.slice(start, start + limit) : slots.slice(start);
       return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(state.queue.length * 1000), mbleft: String(state.queue.length * 1000), noofslots: page.length, noofslots_total: state.queue.length, slots: page } });
     }
+    if (q.mode === "history" && q.name === "delete") { state.history = state.history.filter((s) => !q.value.split(",").includes(s.nzo_id)); return reply({ status: true }); }
     if (q.mode === "history") return reply({ history: { noofslots: state.history.length, slots: state.history } });
     if (q.mode === "retry") {
       const h = state.history.find((s) => s.nzo_id === q.value && s.status === "Failed");
