@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "REPLACE_REFUSED"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "REPLACE_REFUSED"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -52,6 +52,7 @@ export function editableValues(cfg) {
     MIN_NZB_MB: String(cfg.minPayloadBytes / 1e6),
     ALERT_HELD: n(cfg.alertHeld),
     NAME_CHECK: cfg.nameCheck,
+    LANGUAGE_CHECK: cfg.languageCheck ? "on" : "off",
     REPLACE_REFUSED: cfg.replaceRefused ? "on" : "off",
   };
 }
@@ -125,6 +126,9 @@ export function loadConfig(env = process.env) {
     // Name check (movies): compare a held grab's name with the movie Radarr grabbed it for. warn = note it on the web
     // page and alert; reject = refuse it (Radarr blocklists it and searches again); off. Needs RADARR_URL and key.
     nameCheck: oneOf("NAME_CHECK", ["off", "warn", "reject"], "warn"),
+    // Language check (movies and TV, with NAME_CHECK warn or reject): a held grab passes when the app reads English or
+    // the title's original language in its name ("GERMAN.DL" = German + English passes; "GERMAN" alone does not).
+    languageCheck: oneOf("LANGUAGE_CHECK", ["on", "off"], "on") === "on",
     radarrUrl,
     radarrKey: apps.radarr.key,
     apps,
@@ -138,7 +142,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "replaceRefused"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "replaceRefused"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

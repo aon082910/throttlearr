@@ -170,3 +170,24 @@ test("what to search for: movie, album, episode, or the season for a season pack
   assert.equal(pickRelease([rel("A", { rejected: true, rejections: ["Release in queue already meets cutoff", "Not enough seeders"] })]), null);
   assert.equal(pickRelease([rel("Second", { releaseWeight: 5 }), rel("First", { releaseWeight: 2 })]).title, "First", "in the app's order of preference");
 });
+
+test("a German-only grab is replaced by a release the app reads as English (language check)", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  g.engine.setFlag("paused", true);
+  const L = (...n) => n.map((name) => ({ name }));
+  const movie = { title: "Maximum Risk", year: 1996, originalLanguage: { name: "English" } };
+  const bad = await g.add("Maximum.Risk.1996.BDRip.1080p.H264.ITA.AC3");
+  g.apps.grabs.set(bad, { app: "radarr", records: [{ eventType: "grabbed", movieId: 9, languages: L("Italian"), movie }] });
+  g.apps.releases.set("radarr?movieId=9", [
+    rel("Maximum.Risk.1996.German.1080p.BluRay.x264-DE", { languages: L("German") }),
+    rel("Maximum.Risk.1996.German.DL.1080p.BluRay.x264-DL", { languages: L("German", "English") }),
+    rel("Maximum.Risk.1996.1080p.BluRay.x264-EN", { languages: L("English") }),
+  ]);
+  g.engine.setFlag("paused", false);
+  await g.engine.tick();
+  await g.engine.replaceRefused();
+  assert.match(g.store.get(bad).reason, /^Name check: Language: the app reads Italian, no English/);
+  assert.deepEqual(g.apps.posts.map((p) => p.guid), ["guid-Maximum.Risk.1996.German.DL.1080p.BluRay.x264-DL"], "German-only skipped; German + English taken");
+});

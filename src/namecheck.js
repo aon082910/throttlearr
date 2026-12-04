@@ -112,3 +112,53 @@ export function nameVerdict(release, target) {
   if (!titleOk) return { kind: "title", reason: `Name says "${p.title}", the app grabbed it for ${label}` };
   return null;
 }
+
+/** Language names from an app's language list ([{id, name}] or names); "Unknown" and "Any" say nothing. */
+export function langNames(list) {
+  return [...new Set((list ?? []).map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => n && n !== "Unknown" && n !== "Any"))];
+}
+
+/**
+ * Language check: the languages the app read from the release name must include English or the title's original
+ * language (a French film in French is fine). Nothing read = nothing to judge. Returns null or {kind, reason}.
+ */
+export function langVerdict(languages, original) {
+  const names = langNames(languages);
+  if (!names.length || names.includes("English") || (original && names.includes(original))) return null;
+  return { kind: "language", reason: `Language: the app reads ${names.join(" + ")}, no English${original && original !== "English" ? ` or ${original}` : ""}` };
+}
+
+/**
+ * What a grab was for, from the app's "grabbed" history record: a movie (title check and language) or a series
+ * (language only). langs are the languages the app read from this release name. null for anything else (music).
+ */
+export function targetFromRecord(rec) {
+  const langs = langNames(rec?.languages);
+  if (rec?.movie) {
+    const m = rec.movie;
+    return { title: m.title, originalTitle: m.originalTitle, year: m.year, lang: m.originalLanguage?.name ?? null, langs };
+  }
+  if (rec?.series || rec?.episode) return { tv: true, lang: rec.series?.originalLanguage?.name ?? null, langs };
+  return null;
+}
+
+// "English" that is only the subtitles: the apps read "Spanish.English.Subs" as English audio.
+const ENGLISH_WORD = /^(?:english|eng|en)$/i;
+const SUB_WORD = /^(?:subs?|subbed|subtitles?|subtitled)$/i;
+function englishOnlySubs(release) {
+  const w = String(release ?? "").split(/[.\s_()[\]-]+/).filter(Boolean);
+  const at = w.map((x, i) => (ENGLISH_WORD.test(x) ? i : -1)).filter((i) => i >= 0);
+  return at.length > 0 && at.every((i) => SUB_WORD.test(w[i + 1] ?? ""));
+}
+
+/** Name check for movies, then the language check (when on). null = passes. */
+export function judgeRelease(release, target, { language = true } = {}) {
+  if (!target) return null;
+  if (!target.tv) {
+    const v = nameVerdict(release, target);
+    if (v) return v;
+  }
+  if (!language) return null;
+  const langs = englishOnlySubs(release) ? (target.langs ?? []).filter((n) => n !== "English") : target.langs;
+  return langVerdict(langs, target.lang);
+}

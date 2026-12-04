@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.4.0)
+- New: language check (LANGUAGE_CHECK=on, works with NAME_CHECK warn or reject). A held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name: GERMAN.DL (German + English) passes, GERMAN or ITA alone does not, and English that is only the subtitles ("Spanish.English.Subs") does not count. Replacements are picked the same way.
+- The name check now looks the grab up in every configured app (Sonarr and Whisparr for TV, Lidarr grabs pass at once), not only Radarr.
 ### 2026-12-04 (0.3.6)
 - When the download client has far more jobs than MAX_ACTIVE and COUNT_MODE=all, the held reason now says so and points to COUNT_MODE=own (a backlog added outside Throttlearr otherwise holds every grab with no hint why).
 ### 2026-12-04 (0.3.5)
@@ -208,6 +211,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Whisparr API key" Target="WHISPARR_API_KEY" Default="" Mode=""
           Description="Optional: Whisparr's API key."
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Language check" Target="LANGUAGE_CHECK" Default="on" Mode=""
+          Description="on = with the name check on (warn or reject), a held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name. GERMAN.DL (German + English) passes; GERMAN or ITA alone does not. off = language not checked."
+          Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
 
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nameVerdict, parseMovieName, normTitle } from "../src/namecheck.js";
+import { nameVerdict, parseMovieName, normTitle, langVerdict, targetFromRecord, judgeRelease } from "../src/namecheck.js";
 import { loadConfig } from "../src/config.js";
 import { Store } from "../src/store.js";
 import { Upstream } from "../src/upstream.js";
@@ -177,4 +177,56 @@ test("a Radarr that is down never blocks releases, and the Radarr key is not edi
   assert.deepEqual(out.settings.saved, [], "a key sent to the settings page is ignored");
   assert.equal(g.cfg.radarrKey, "radarr-secret");
   assert.throws(() => loadConfig({ RADARR_URL: "radarr:7878" }), /RADARR_URL/);
+});
+
+test("language check: English or the original language passes, as the app reads it from the name", () => {
+  const L = (...n) => n.map((name) => ({ name }));
+  assert.equal(langVerdict(L("English", "German"), "English"), null, "GERMAN.DL: German + English");
+  assert.equal(langVerdict(L("French"), "French"), null, "a French film in French");
+  assert.equal(langVerdict(L("Unknown"), "English"), null, "nothing read, nothing judged");
+  assert.equal(langVerdict([], "English"), null);
+  assert.match(langVerdict(L("German"), "English").reason, /^Language: the app reads German, no English$/);
+  assert.match(langVerdict(L("Italian"), "Korean").reason, /no English or Korean/);
+  const tv = targetFromRecord({ languages: L("German"), series: { originalLanguage: { name: "English" } }, episode: {} });
+  assert.deepEqual(tv, { tv: true, lang: "English", langs: ["German"] });
+  assert.equal(judgeRelease("Mysterious.Mermaids.S03E03.GERMAN.DUBBED.1080p", tv).kind, "language");
+  assert.equal(judgeRelease("Mysterious.Mermaids.S03E03.GERMAN.DUBBED.1080p", tv, { language: false }), null, "LANGUAGE_CHECK=off");
+  assert.equal(targetFromRecord({ languages: L("English"), album: {} }), null, "music is not judged");
+  // Found live: Radarr reads "Spanish.English.Subs" as English audio. English only as subtitles is no English.
+  const cliff = { title: "Cliffhanger", year: 1993, lang: "English", langs: ["English", "Spanish"] };
+  assert.equal(judgeRelease("Cliffhanger.1993.Spanish.English.Subs.BDrip.1080p", cliff).kind, "language");
+  assert.equal(judgeRelease("Cliffhanger.1993.ITA.ENG.AC3.Subs.1080p", { ...cliff, langs: ["Italian", "English"] }), null, "ENG audio, then subs");
+  assert.equal(judgeRelease("Cliffhanger.1993.BDRip.ITA.AC3.ENG.Ac3.5.1.Sub.ITA", { ...cliff, langs: ["English", "Italian"] }), null);
+});
+
+test("reject mode refuses German-only movie and TV grabs, passes German DL, and replaces with an English release", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { NAME_CHECK: "reject", SONARR_URL: "http://sonarr:8989", SONARR_API_KEY: "s" });
+  t.after(async () => { await g.close(); await fake.close(); });
+  g.engine.setFlag("paused", true);
+  const L = (...n) => n.map((name) => ({ name }));
+  const movie = { title: "Ordinary World", year: 2016, originalLanguage: { name: "English" } };
+  const series = { title: "SpongeBob SquarePants", originalLanguage: { name: "English" } };
+  const recs = new Map();
+  const dl = await g.add("Ordinary.World.2016.German.DL.1080p.BluRay.x264-DO");
+  const de = await g.add("Ordinary.World.2016.German.1080p.BluRay.x264-DO");
+  const ep = await g.add("SpongeBob.Schwammkopf.S17E15.GERMAN.1080p.HDTV.H264-FLORiX");
+  recs.set(dl, { app: "radarr", languages: L("German", "English"), movie });
+  recs.set(de, { app: "radarr", languages: L("German"), movie });
+  recs.set(ep, { app: "sonarr", languages: L("German"), series, episode: { seasonNumber: 17 }, episodeId: 5, seriesId: 9 });
+  g.engine.fetchFn = async (url) => {
+    const u = new URL(url);
+    const id = u.searchParams.get("downloadId");
+    const r = recs.get(id);
+    const mine = r && u.host.startsWith(r.app);
+    return { ok: true, status: 200, json: async () => ({ records: mine ? [{ eventType: "grabbed", downloadId: id, ...r }] : [] }) };
+  };
+  await g.engine.tick();
+  assert.equal(g.store.get(dl).name_check, "ok");
+  assert.match(g.store.get(de).reason, /Name check: Language: the app reads German, no English/);
+  assert.match(g.store.get(ep).reason, /Name check: Language: the app reads German, no English/);
+  // The same German-only name grabbed again from another indexer is refused at once.
+  const again = await g.add("Ordinary.World.2016.German.1080p.BluRay.x264-DO");
+  assert.equal(g.store.get(again).state, "rejected");
+  assert.match(g.store.get(again).reason, /Language/);
 });

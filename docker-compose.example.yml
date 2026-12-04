@@ -27,6 +27,7 @@ services:
       # SONARR_URL: "http://sonarr:8989"       # replace refused TV grabs through Sonarr
       # SONARR_API_KEY: "..."
       # LIDARR_URL / LIDARR_API_KEY, WHISPARR_URL / WHISPARR_API_KEY likewise
+      # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
       # REPLACE_REFUSED: "on"
       TZ: "America/New_York"
     volumes:

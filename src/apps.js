@@ -28,11 +28,11 @@ async function call(app, path, { fetchFn, method = "GET", body, timeoutMs = TIME
  * The app that grabbed this download id, with its "grabbed" history records (one per episode for a season pack).
  * Returns {app, records} or null when no app knows it (yet). An app that cannot be reached is skipped.
  */
-export async function findGrab(apps, downloadId, { fetchFn = fetch, log = () => {} } = {}) {
+export async function findGrab(apps, downloadId, { fetchFn = fetch, log = () => {}, timeoutMs = TIMEOUT_MS } = {}) {
   for (const app of apps) {
     try {
-      const inc = app.name === "radarr" ? "&includeMovie=true" : app.name === "lidarr" ? "" : "&includeEpisode=true";
-      const body = await call(app, `/history?downloadId=${encodeURIComponent(downloadId)}&pageSize=100${inc}`, { fetchFn });
+      const inc = app.name === "radarr" ? "&includeMovie=true" : app.name === "lidarr" ? "" : "&includeSeries=true&includeEpisode=true";
+      const body = await call(app, `/history?downloadId=${encodeURIComponent(downloadId)}&pageSize=100${inc}`, { fetchFn, timeoutMs });
       // Only records for this id: an app that ignored the filter would otherwise hand back someone else's grab.
       const id = String(downloadId).toLowerCase();
       const records = (body?.records ?? body ?? []).filter((r) => r.eventType === "grabbed" && String(r.downloadId ?? "").toLowerCase() === id);

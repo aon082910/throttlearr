@@ -4,7 +4,7 @@ import { statfsSync } from "node:fs";
 import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
-import { nameVerdict } from "./namecheck.js";
+import { judgeRelease, targetFromRecord, langNames } from "./namecheck.js";
 import { appsFromConfig, findGrab, searchFor, searchReleases, pickRelease, grabRelease } from "./apps.js";
 
 const HOUR = 3_600_000;
@@ -217,7 +217,7 @@ export class Engine {
       //    which its blocklist does not cover): refuse it at once, so the app blocklists this copy too.
       //    It is judged again with today's rules against the same movie; an old refusal without the movie is not reused.
       const before = this.cfg.nameCheck === "reject" && meta.name && meta.name !== "download" ? this.store.nameRejected(meta.name) : null;
-      const still = before?.name_target ? nameVerdict(meta.name, JSON.parse(before.name_target)) : null;
+      const still = before?.name_target ? judgeRelease(meta.name, JSON.parse(before.name_target), { language: this.cfg.languageCheck }) : null;
       if (still) {
         this.counters.nameMismatch++;
         this.#refuseNew({ ...job, name_check: `warn: ${still.reason}`, name_target: before.name_target }, `Name check: ${still.reason}`, "refused before");
@@ -422,9 +422,10 @@ export class Engine {
     const last = this.store.lastReplacement(key, Date.now() - 24 * HOUR);
     if (last && !refused.has(last.replace_with)) return this.#finishRefused(j, `no new search: ${last.replace_with} is already on its way`, key);
     if (this.store.searchedEmptySince(key, Date.now() - EMPTY_WAIT_MS)) return this.#finishRefused(j, "no new search: nothing passed a few hours ago", key);
-    const movie = grab.records[0].movie;
-    // A movie replacement must also pass the name check, or it would only be refused in turn.
-    const check = (r) => !(movie && this.cfg.nameCheck !== "off" && nameVerdict(r.title, { title: movie.title, originalTitle: movie.originalTitle, year: movie.year }));
+    const target = targetFromRecord(grab.records[0]);
+    // A replacement must also pass the name and language checks, or it would only be refused in turn. The app's
+    // search results carry the languages it read from each name.
+    const check = (r) => !(target && this.cfg.nameCheck !== "off" && judgeRelease(r.title, { ...target, langs: langNames(r.languages) }, { language: this.cfg.languageCheck }));
     const releases = await searchReleases(grab.app, what.query, { fetchFn: this.fetchFn });
     const pick = pickRelease(releases, { refused, check });
     if (!pick) return this.#finishRefused(j, `no replacement: ${grab.app.name} found no other release that passes`, key, null, "empty");
@@ -442,29 +443,21 @@ export class Engine {
    */
   async checkNames() {
     const cfg = this.cfg;
-    if (cfg.nameCheck === "off" || !cfg.radarrUrl || !cfg.radarrKey) return;
+    const apps = appsFromConfig(cfg);
+    if (cfg.nameCheck === "off" || !apps.length) return;
     // In reject mode, jobs only warned about earlier (the mode was warn then) are checked again, so they are refused.
     const again = (j) => cfg.nameCheck === "reject" && j.name_check?.startsWith("warn");
     const todo = this.store.inState("held").filter((j) => j.replace !== "pending" && ((j.name_check === null && j.name_tries < NAME_TRIES) || again(j))).slice(0, NAME_BATCH);
     for (const j of todo) {
-      let grab = null;
-      try {
-        const url = `${cfg.radarrUrl}/api/v3/history?downloadId=${encodeURIComponent(j.id)}&includeMovie=true&pageSize=10`;
-        const res = await this.fetchFn(url, { headers: { "X-Api-Key": cfg.radarrKey }, signal: AbortSignal.timeout(NAME_TIMEOUT_MS) });
-        if (!res.ok) throw new Error(`Radarr answered ${res.status}`);
-        const body = await res.json();
-        grab = (body.records ?? body ?? []).find((r) => r.eventType === "grabbed" && r.movie) ?? null;
-      } catch (err) {
-        this.log("name-check", j.name, err.message);
-      }
+      const found = await findGrab(apps, j.id, { fetchFn: this.fetchFn, log: this.log, timeoutMs: NAME_TIMEOUT_MS });
+      const grab = found?.records[0] ?? null; // music (Lidarr) has no target: it passes at once
       if (!grab) {
         const tries = j.name_tries + 1;
         this.store.update(j.id, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
         continue;
       }
-      const m = grab.movie;
-      const target = { title: m.title, originalTitle: m.originalTitle, year: m.year };
-      const verdict = nameVerdict(j.name, target);
+      const target = targetFromRecord(grab);
+      const verdict = judgeRelease(j.name, target, { language: cfg.languageCheck });
       if (!verdict) {
         this.store.update(j.id, { name_check: "ok", name_tries: j.name_tries + 1 });
         continue;
@@ -518,7 +511,7 @@ export class Engine {
         const { state, paused } = await this.measure();
         if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
         // With NAME_CHECK=reject a job is not released before its check has run (or given up after NAME_TRIES).
-        const waitName = this.cfg.nameCheck === "reject" && this.cfg.radarrUrl && this.cfg.radarrKey;
+        const waitName = this.cfg.nameCheck === "reject" && appsFromConfig(this.cfg).length > 0;
         const ready = waitName ? held.filter((j) => (j.name_check !== null && !j.name_check.startsWith("warn")) || (j.name_check === null && j.name_tries >= NAME_TRIES)) : held;
         for (const j of held) if (!ready.includes(j)) setReason(j, "Waiting for the name check");
         const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));

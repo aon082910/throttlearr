@@ -30,7 +30,7 @@ server.listen(cfg.port, () => {
   log(`Throttlearr ${version} listening on :${cfg.port}, upstream ${cfg.upstreamUrl}`);
   if (notify.enabled) log("Alerts go to the webhook in WEBHOOK_URL (collected, sent at most once a minute).");
   log(`Limits: maxActive=${cfg.maxActive ?? "none"} maxGB=${cfg.maxActiveBytes ? cfg.maxActiveBytes / 1e9 : "none"} addsPerHour=${cfg.addsPerHour ?? "none"} windows=${cfg.windows.length || "always"} categories=${Object.entries(cfg.categoryLimits).map(([k, v]) => `${k}:${v}`).join(",") || "none"}`);
-  if (cfg.nameCheck !== "off") log(cfg.radarrUrl && cfg.radarrKey ? `Name check (${cfg.nameCheck}): held movie grabs are compared with Radarr at ${cfg.radarrUrl}` : "Name check is off: set RADARR_URL and RADARR_API_KEY to turn it on.");
+  if (cfg.nameCheck !== "off") log(Object.values(cfg.apps).some((a) => a.url && a.key) ? `Name check (${cfg.nameCheck}): held movie grabs are compared with the movie the app grabbed them for${cfg.languageCheck ? "; movie and TV grabs need English or the original language" : ""}.` : "Name check is off: set RADARR_URL and RADARR_API_KEY (and SONARR_URL...) to turn it on.");
   const apps = Object.entries(cfg.apps).filter(([, a]) => a.url && a.key).map(([n]) => n);
   log(apps.length ? `Apps: ${apps.join(", ")}. Refused grabs are ${cfg.replaceRefused ? "replaced through the app that grabbed them" : "reported failed (REPLACE_REFUSED=off)"}.` : "No *arr app set (RADARR_URL, SONARR_URL, LIDARR_URL, WHISPARR_URL and their _API_KEY): refused grabs are reported failed.");
   log("Open the web page to see the API key your apps must use.");
