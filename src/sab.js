@@ -69,6 +69,18 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     stage_log: [],
   });
 
+  const pageOf = (q, defLimit = 0) => ({
+    start: Math.max(0, Number(q.start) || 0),
+    limit: q.limit === undefined || q.limit === "" ? defLimit : Math.max(0, Number(q.limit) || 0), // 0 = everything
+  });
+  /** The app's own filters, applied to Throttlearr's own jobs the way SABnzbd applies them to its jobs. */
+  const matches = (q) => {
+    const cat = q.cat || q.category;
+    const ids = q.nzo_ids ? new Set(String(q.nzo_ids).split(",")) : null;
+    const search = q.search ? String(q.search).toLowerCase() : null;
+    return (j) => (!cat || cat === "*" || String(j.cat ?? "*") === cat) && (!ids || ids.has(j.id)) && (!search || j.name.toLowerCase().includes(search));
+  };
+
   async function queue(q) {
     // Pass the app's own paging through: Sonarr and Radarr ask for the whole queue (limit=0), and a cap here would
     // hide jobs beyond it, so the apps would lose track of them.
@@ -78,34 +90,46 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     // If the client cannot be reached, say so (the handler turns the throw into a SABnzbd error). Answering with only
     // the held jobs would make every released job vanish from the app's view.
     const real = await upstream.queue(paging);
-    const heldRows = store.inState("held");
     const slots = (real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
-    // Held jobs are listed once, after the first page of real ones.
-    const held = Number(q.start ?? 0) > 0 ? [] : heldRows.map((j, i) => heldSlot(j, slots.length + i));
-    const all = [...slots, ...held].filter((s) => !q.cat || String(s.cat) === q.cat);
+    const heldRows = store.inState("held");
+    const heldMatch = heldRows.filter(matches(q));
+    // One list: the client's matching jobs, then the held ones. A page is a window on that list, so every job is on
+    // exactly one page and the counts are the same whichever page is asked for.
+    const { start, limit } = pageOf(q);
+    const realCount = Number(real.noofslots ?? slots.length) || 0;
+    const room = limit ? limit - slots.length : Infinity;
+    const from = Math.max(0, start - realCount);
+    const held = room > 0 ? heldMatch.slice(from, from + room).map((j, i) => heldSlot(j, start + slots.length + i)) : [];
     const heldBytes = heldRows.reduce((t, j) => t + (j.size ?? 0), 0);
-    const base = real;
-    const mbleft = Number(base.mbleft ?? 0) + heldBytes / 1e6;
-    const total = Number(base.mb ?? 0) + heldBytes / 1e6;
+    const mbleft = Number(real.mbleft ?? 0) + heldBytes / 1e6;
+    const total = Number(real.mb ?? 0) + heldBytes / 1e6;
     return json({
       queue: {
-        ...base,
+        ...real,
         mb: total.toFixed(2),
         mbleft: mbleft.toFixed(2),
         size: human(total * 1e6),
         sizeleft: human(mbleft * 1e6),
-        noofslots: all.length,
-        noofslots_total: Number(base.noofslots_total ?? (real.slots ?? []).length) + held.length,
-        slots: q.nzo_ids ? all.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id)) : all,
+        noofslots: realCount + heldMatch.length,
+        noofslots_total: Number(real.noofslots_total ?? realCount) + heldRows.length,
+        slots: [...slots, ...held],
       },
     });
   }
 
   async function history(q) {
-    const real = await upstream.history({ limit: q.limit ?? "60", start: q.start ?? "0", ...(q.category ? { category: q.category } : {}) }); // unreachable: an error, as for the queue
-    const local = store.inState("rejected", "expired").map(failedSlot).filter((s) => !q.category || s.category === q.category);
-    const slots = [...local, ...(real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }))];
-    return json({ history: { ...real, noofslots: slots.length, slots } });
+    // One list: Throttlearr's own failed jobs (newest first), then the client's history; a page is a window on it.
+    const local = store.inState("rejected", "expired").filter(matches(q)).sort((a, b) => b.created - a.created);
+    const { start, limit } = pageOf(q, 60);
+    const localPage = local.slice(start, limit ? start + limit : undefined);
+    const realLimit = limit ? limit - localPage.length : 0;
+    const params = { start: String(Math.max(0, start - local.length)), limit: String(limit && realLimit === 0 ? 1 : realLimit) };
+    for (const k of ["category", "search", "failed_only"]) if (q[k] !== undefined && q[k] !== "") params[k] = q[k];
+    if (q.nzo_ids) params.nzo_ids = String(q.nzo_ids).split(",").map(toUpstream).join(",");
+    const real = await upstream.history(params); // unreachable: an error, as for the queue
+    const theirs = limit && realLimit === 0 ? [] : (real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
+    const realCount = Number(real.noofslots ?? (real.slots ?? []).length) || 0;
+    return json({ history: { ...real, noofslots: local.length + realCount, slots: [...localPage.map(failedSlot), ...theirs] } });
   }
 
   async function queueAction(q) {

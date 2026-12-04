@@ -23,12 +23,22 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
       state.queueCalls = [...(state.queueCalls ?? []), q];
       let slots = state.queue;
       if (q.nzo_ids) slots = slots.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id));
+      if (q.search) slots = slots.filter((s) => s.filename.toLowerCase().includes(q.search.toLowerCase()));
+      if (q.status) slots = slots.filter((s) => s.status === q.status);
       const start = Number(q.start ?? 0), limit = Number(q.limit ?? 0);
       const page = limit > 0 ? slots.slice(start, start + limit) : slots.slice(start);
-      return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(state.queue.length * 1000), mbleft: String(state.queue.length * 1000), noofslots: page.length, noofslots_total: state.queue.length, slots: page } });
+      const mbleft = state.queue.reduce((t, s) => t + Number(s.mbleft), 0);
+      // Like SABnzbd 5: noofslots counts the jobs that match, noofslots_total the whole queue; mb/mbleft are whole-queue.
+      return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(mbleft), mbleft: String(mbleft), noofslots: slots.length, noofslots_total: state.queue.length, slots: page } });
     }
     if (q.mode === "history" && q.name === "delete") { state.history = state.history.filter((s) => !q.value.split(",").includes(s.nzo_id)); return reply({ status: true }); }
-    if (q.mode === "history") return reply({ history: { noofslots: state.history.length, slots: state.history } });
+    if (q.mode === "history") {
+      state.historyCalls = [...(state.historyCalls ?? []), q];
+      let slots = state.history;
+      if (q.search) slots = slots.filter((s) => s.name.toLowerCase().includes(q.search.toLowerCase()));
+      const start = Number(q.start ?? 0), limit = Number(q.limit ?? 0);
+      return reply({ history: { noofslots: slots.length, slots: limit > 0 ? slots.slice(start, start + limit) : slots.slice(start) } });
+    }
     if (q.mode === "retry") {
       const h = state.history.find((s) => s.nzo_id === q.value && s.status === "Failed");
       if (!h) return reply({ status: false, error: "not found" });

@@ -93,7 +93,11 @@ export class Store {
     const q = states.map(() => "?").join(",");
     return this.db.prepare(`SELECT * FROM jobs WHERE state IN (${q}) ORDER BY created`).all(...states);
   }
-  heldCount() {
+  /** A held job with this name and category, if any (duplicate grabs). */
+  heldTwin(name, cat) {
+    return this.db.prepare("SELECT * FROM jobs WHERE state = 'held' AND name = ? AND cat IS ? ORDER BY created LIMIT 1").get(name, cat ?? null) ?? null;
+  }
+    heldCount() {
     return this.db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE state = 'held'").get().c;
   }
 

@@ -351,7 +351,13 @@ test("the app sees the whole client queue, not a capped page, and the limit coun
   assert.equal(q.queue.noofslots_total, 9);
   assert.equal(fake.state.queueCalls.at(-1).limit, "0", "the app's limit reaches the client");
   const page2 = await api(g.base, { mode: "queue", start: "5", limit: "5" });
-  assert.equal(page2.queue.slots.length, 3, "held jobs are not repeated on later pages");
+  assert.equal(page2.queue.slots.length, 4, "8 real jobs then 1 held: positions 5-8");
+  assert.equal(page2.queue.slots.at(-1).nzo_id, held);
+  const page1 = await api(g.base, { mode: "queue", start: "0", limit: "5" });
+  assert.equal(page1.queue.slots.length, 5);
+  assert.ok(!page1.queue.slots.some((s) => s.nzo_id === held), "the held job is on one page only");
+  assert.equal(page1.queue.noofslots_total, 9, "same total on every page");
+  assert.equal(page2.queue.noofslots_total, 9);
   const one = await api(g.base, { mode: "queue", nzo_ids: held });
   assert.deepEqual(one.queue.slots.map((s) => s.nzo_id), [held]);
 });
@@ -404,4 +410,76 @@ test("a released job keeps its id link past a week while the client still has it
   assert.equal(g.store.get(held).state, "removed");
   g.store.prune(Date.now() + 8 * 86_400_000);
   assert.equal(g.store.get(held), null);
+});
+
+test("history pages: Throttlearr's failed jobs come first, once, and the counts cover both lists", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (let i = 0; i < 3; i++) g.store.insert({ id: `SABnzbd_nzo_local${i}`, kind: "file", name: `Bad.${i}`, state: "rejected", reason: "x" }, Date.now() + i);
+  for (let i = 0; i < 4; i++) fake.state.history.push({ nzo_id: `SABnzbd_nzo_h${i}`, name: `Done.${i}`, status: "Completed", category: "tv" });
+  const p1 = await api(g.base, { mode: "history", start: "0", limit: "2" });
+  assert.deepEqual(p1.history.slots.map((s) => s.nzo_id), ["SABnzbd_nzo_local2", "SABnzbd_nzo_local1"]);
+  assert.equal(p1.history.noofslots, 7);
+  const p2 = await api(g.base, { mode: "history", start: "2", limit: "3" });
+  assert.deepEqual(p2.history.slots.map((s) => s.nzo_id), ["SABnzbd_nzo_local0", "SABnzbd_nzo_h0", "SABnzbd_nzo_h1"]);
+  const p3 = await api(g.base, { mode: "history", start: "5", limit: "5" });
+  assert.deepEqual(p3.history.slots.map((s) => s.nzo_id), ["SABnzbd_nzo_h2", "SABnzbd_nzo_h3"]);
+  assert.equal(p3.history.noofslots, 7);
+  const s = await api(g.base, { mode: "history", search: "bad.1" });
+  assert.deepEqual(s.history.slots.map((x) => x.nzo_id), ["SABnzbd_nzo_local1"]);
+});
+
+test("the limit counts the whole client queue from two small calls, and jobs paused by hand do not count", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "3" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (let i = 0; i < 6000; i++) fake.state.queue.push({ nzo_id: `SABnzbd_nzo_p${i}`, filename: `Paused.${i}`, status: "Paused", cat: "tv", mbleft: "1.00", mb: "1.00" });
+  fake.state.queue.push({ nzo_id: "SABnzbd_nzo_run", filename: "Running", status: "Downloading", cat: "tv", mbleft: "1.00", mb: "1.00" });
+  fake.state.queueCalls = [];
+  const { state } = await g.engine.measure();
+  assert.ok(fake.state.queueCalls.every((c) => Number(c.limit) > 0 && Number(c.limit) <= 1000), "never the whole queue");
+  // The fake honours the status filter but caps the page at 1000, so 1000 paused are seen: 6001 - 1000.
+  assert.equal(state.active, 5001);
+  fake.state.queue.splice(1000, 5000); // now 1000 paused + 1 running
+  assert.equal((await g.engine.measure()).state.active, 1);
+});
+
+test("a burst of grabs reads the client once, and the cached count still stops at the limit", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "3" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  fake.state.queueCalls = [];
+  for (let i = 0; i < 6; i++) await grab(g.base, `Burst.${i}`);
+  assert.equal(fake.state.queue.length, 3, "only three reached the client");
+  assert.equal(g.store.heldCount(), 3);
+  assert.equal(fake.state.queueCalls.length, 2, "one reading (two small calls) for the whole burst");
+});
+
+test("the same release grabbed twice while held gets the same id and is sent once", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "First");
+  const a = (await grab(g.base, "Twin")).nzo_ids[0];
+  const b = (await grab(g.base, "Twin")).nzo_ids[0];
+  const c = (await grab(g.base, "Twin", { cat: "movies" })).nzo_ids[0];
+  assert.equal(a, b);
+  assert.notEqual(a, c, "another category is another job");
+  assert.equal(g.store.heldCount(), 2);
+});
+
+test("a job stuck 'releasing' is found beyond the first page of the queue, and in the history", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "0" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (let i = 0; i < 6000; i++) fake.state.queue.push({ nzo_id: `SABnzbd_nzo_q${i}`, filename: `Other.${i}`, status: "Queued", cat: "tv", mbleft: "1", mb: "1" });
+  fake.state.queue.push({ nzo_id: "SABnzbd_nzo_deep", filename: "Deep.One", status: "Queued", cat: "tv", mbleft: "1", mb: "1" });
+  fake.state.history.push({ nzo_id: "SABnzbd_nzo_done", name: "Quick.One", status: "Completed", category: "tv" });
+  g.store.insert({ id: "SABnzbd_nzo_bbbbbbbbbbbbbbbbbbbb", kind: "url", url: "http://x/1", name: "Deep.One", state: "releasing" });
+  g.store.insert({ id: "SABnzbd_nzo_cccccccccccccccccccc", kind: "url", url: "http://x/2", name: "Quick.One", state: "releasing" });
+  await g.engine.tick();
+  assert.equal(g.store.get("SABnzbd_nzo_bbbbbbbbbbbbbbbbbbbb").upstream_id, "SABnzbd_nzo_deep");
+  assert.equal(g.store.get("SABnzbd_nzo_cccccccccccccccccccc").upstream_id, "SABnzbd_nzo_done");
+  assert.equal(fake.state.adds.length, 0, "nothing sent twice");
 });

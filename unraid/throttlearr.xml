@@ -32,6 +32,12 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.1.6)
+- Much lighter on SABnzbd: Throttlearr reads the queue size with two small calls instead of fetching 5000 jobs, and a burst of grabs reuses one reading for a few seconds.
+- Jobs paused by hand in SABnzbd are no longer counted as active, however long the queue is.
+- Queue and history pages are now exact: each job appears on one page only and the totals are the same on every page.
+- After a crash, a job that was being sent is found anywhere in the SABnzbd queue or history, so it is not sent twice.
+- The same release grabbed again while it is still held gets the same job id and is sent once.
 ### 2026-12-04 (0.1.5)
 - Sonarr and Radarr no longer lose track of a job that waits more than a week in SABnzbd. Throttlearr now keeps the link between the job id the app knows and the real SABnzbd id until the app deletes the job.
 - When SABnzbd cannot be reached, the apps now get an error instead of a queue that is missing every released job.

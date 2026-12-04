@@ -1,11 +1,13 @@
 // The engine decides, for every new download, "send it to the client now" or "keep it here", and later releases
 // held ones when the rules say there is room. The rules themselves are in rules.js; this file does the I/O around them.
 import { statfsSync } from "node:fs";
-import { admit, selectReleases } from "./rules.js";
+import { admit, selectReleases, afterSend } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
 
 const HOUR = 3_600_000;
+const MEASURE_CACHE_MS = 5_000; // a burst of grabs (a season search) reuses one reading of the client
+const PAUSED_PAGE = "1000";
 
 function diskFree(path) {
   try {
@@ -22,6 +24,7 @@ export class Engine {
     this.chain = Promise.resolve();
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
     this.timer = null;
+    this.measured = null; // {state, paused, at}: the last reading, reused for MEASURE_CACHE_MS by add()
   }
 
   // ---- runtime switches (set from the web page, kept across restarts) -------------------------------------------
@@ -48,23 +51,31 @@ export class Engine {
     return run;
   }
 
-  /** What the real client has to do now. Counts jobs Throttlearr did not add too: that is what filled SABnzbd. */
-  async measure() {
+  /**
+   * What the real client has to do now. Counts jobs Throttlearr did not add too: that is what filled SABnzbd.
+   * Two small calls instead of the whole queue (SABnzbd answers limit=1 with the totals for every job, in a few ms;
+   * a 5000-job page took about half a second on a 12,000-job queue): the totals, and the jobs paused by hand, which
+   * do not count as work. If a client ignores the status filter, only the slots really marked Paused are counted.
+   */
+  async measure({ maxAgeMs = 0 } = {}) {
+    if (maxAgeMs > 0 && this.measured && Date.now() - this.measured.at < maxAgeMs) return this.measured;
     try {
-      const q = await this.upstream.queue();
-      const slots = q.slots ?? [];
-      const sum = slots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0) * 1e6;
+      const [q, p] = await Promise.all([this.upstream.queue({ limit: "1" }), this.upstream.queue({ status: "Paused", limit: PAUSED_PAGE })]);
+      const pausedSlots = (p.slots ?? []).filter((s) => s.status === "Paused");
+      const total = Number(q.noofslots_total ?? q.noofslots) || (q.slots ?? []).length;
+      const pausedMb = pausedSlots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0);
       const state = {
-        // A job the user paused by hand does not count as work the client is doing. The page may be shorter than the
-        // queue, so the total comes from the client's own count.
-        active: Math.max(slots.length, Number(q.noofslots_total) || 0) - slots.filter((s) => s.status === "Paused").length,
-        bytesLeft: sum,
+        active: Math.max(0, total - pausedSlots.length),
+        bytesLeft: Math.max(0, (Number(q.mbleft) || 0) - pausedMb) * 1e6,
         addsLastHour: this.store.addsSince(Date.now() - HOUR),
         freeBytes: this.cfg.minFreeBytes !== null ? this.freeBytes(this.cfg.downloadPath) : null,
       };
-      this.last = { ok: true, error: null, active: state.active, bytesLeft: state.bytesLeft, paused: q.paused === true || q.paused === "True", at: Date.now() };
-      return { state, paused: this.last.paused };
+      const paused = q.paused === true || q.paused === "True";
+      this.last = { ok: true, error: null, active: state.active, bytesLeft: state.bytesLeft, paused, at: Date.now() };
+      this.measured = { state, paused, at: Date.now() };
+      return this.measured;
     } catch (err) {
+      this.measured = null;
       this.last = { ...this.last, ok: false, error: err.message, at: Date.now() };
       throw err;
     }
@@ -74,6 +85,8 @@ export class Engine {
     const common = { nzbname: job.name, cat: job.cat, priority: job.priority, pp: job.pp, script: job.script };
     const res = job.url ? await this.upstream.addUrl({ url: job.url, ...common }) : await this.upstream.addFile({ nzb, name: job.name, ...common });
     this.store.recordAdd();
+    // Keep the cached reading true without asking the client again.
+    if (this.measured) this.measured = { ...this.measured, state: afterSend(this.measured.state, job.size) };
     return res;
   }
 
@@ -83,6 +96,14 @@ export class Engine {
    */
   add(meta, payload) {
     return this.#serial(async () => {
+      // The same release grabbed again while the first copy is still held (an app retrying after a timeout, or two
+      // apps): answer with the id already given, so it is sent once.
+      const twin = meta.name && meta.name !== "download" ? this.store.heldTwin(meta.name, meta.cat) : null; // "download" = no name given
+      if (twin) {
+        this.store.event(twin.id, "duplicate", `${meta.name}: already held, same id given again`);
+        this.log("duplicate", meta.name);
+        return { status: true, nzo_ids: [twin.id] };
+      }
       const id = newId();
       const job = { id, kind: payload.url ? "url" : "file", url: payload.url ?? null, size: null, state: "held", ...meta };
 
@@ -108,7 +129,7 @@ export class Engine {
       else if (flags.paused) reason = "Releases are paused";
       else {
         try {
-          const { state, paused } = await this.measure();
+          const { state, paused } = await this.measure({ maxAgeMs: MEASURE_CACHE_MS });
           const verdict = admit({ limits: this.limits(), state, size: job.size, now: this.now() });
           if (paused) reason = "Download client is paused";
           else if (!verdict.ok) reason = verdict.reason;
@@ -167,15 +188,21 @@ export class Engine {
     }
   }
 
-  /** A restart or crash can leave a job "releasing". Find out whether the client got it. */
+  /**
+   * A restart or crash can leave a job "releasing". Find out whether the client got it: search its queue and its
+   * history by name (the whole queue, not a first page; and the history, as a small job may already be done).
+   */
   async #recover() {
     const stuck = this.store.inState("releasing");
-    if (!stuck.length) return;
-    const q = await this.upstream.queue();
     for (const j of stuck) {
-      const slot = (q.slots ?? []).find((s) => s.filename === j.name);
-      if (slot) {
-        this.store.transition(j.id, "releasing", "released", { upstream_id: slot.nzo_id, released_at: Date.now(), reason: null });
+      const q = await this.upstream.queue({ search: j.name, limit: "100" });
+      let found = (q.slots ?? []).find((s) => s.filename === j.name && !this.store.byUpstream(s.nzo_id))?.nzo_id;
+      if (!found) {
+        const h = await this.upstream.history({ search: j.name, limit: "100" });
+        found = (h.slots ?? []).find((s) => s.name === j.name && !this.store.byUpstream(s.nzo_id))?.nzo_id;
+      }
+      if (found) {
+        this.store.transition(j.id, "releasing", "released", { upstream_id: found, released_at: Date.now(), reason: null });
         this.store.dropNzb(j.id);
       } else this.store.transition(j.id, "releasing", "held");
     }
