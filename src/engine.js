@@ -16,6 +16,7 @@ const NAME_TIMEOUT_MS = 5_000;
 const REPLACE_TRIES = 5; // app lookups (one per tick) before a refused grab no app knows is just reported failed
 const REPLACE_PER_DAY = 3; // replacements per movie / episode / season / album a day, so a bad search cannot loop
 const REPLACE_BATCH = 3; // app searches per pass (each takes 20-60 s)
+const EMPTY_WAIT_MS = 6 * HOUR; // a target whose search found nothing that passes is not searched again for this long
 
 /** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
 async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
@@ -362,9 +363,10 @@ export class Engine {
   }
 
   /** Report a refused job failed to the app (it blocklists the release), with a note on what replaced it. */
-  #finishRefused(j, note, key = null, replaced = false) {
+  #finishRefused(j, note, key = null, replaced = null, outcome = "done") {
     const reason = `${j.refused ?? j.reason}${note ? ` (${note})` : ""}`;
-    if (!this.store.transition(j.id, "held", "rejected", { reason, replace: replaced ? "replaced" : "done", replace_key: key })) return;
+    const fields = { reason, replace: replaced ? "replaced" : outcome, replace_key: key ?? j.replace_key ?? null, replace_with: replaced };
+    if (!this.store.transition(j.id, "held", "rejected", fields)) return;
     this.store.dropNzb(j.id);
     this.store.event(j.id, replaced ? "replaced" : "rejected", `${j.name}: ${reason}`);
     this.notify.push(replaced ? "replaced" : "rejected", `Refused ${j.name}: ${reason}`);
@@ -416,16 +418,20 @@ export class Engine {
     const done = this.store.replacedSince(key, Date.now() - 24 * HOUR);
     if (done >= REPLACE_PER_DAY) return this.#finishRefused(j, `no replacement: already replaced ${done} times today`, key);
     const refused = new Set([j.name, ...this.store.refusedNames(key)]);
+    // A replacement for this target is already on its way (and was not refused itself): do not grab another.
+    const last = this.store.lastReplacement(key, Date.now() - 24 * HOUR);
+    if (last && !refused.has(last.replace_with)) return this.#finishRefused(j, `no new search: ${last.replace_with} is already on its way`, key);
+    if (this.store.searchedEmptySince(key, Date.now() - EMPTY_WAIT_MS)) return this.#finishRefused(j, "no new search: nothing passed a few hours ago", key);
     const movie = grab.records[0].movie;
     // A movie replacement must also pass the name check, or it would only be refused in turn.
     const check = (r) => !(movie && this.cfg.nameCheck !== "off" && nameVerdict(r.title, { title: movie.title, originalTitle: movie.originalTitle, year: movie.year }));
     const releases = await searchReleases(grab.app, what.query, { fetchFn: this.fetchFn });
     const pick = pickRelease(releases, { refused, check });
-    if (!pick) return this.#finishRefused(j, `no replacement: ${grab.app.name} found no other release that passes`, key);
+    if (!pick) return this.#finishRefused(j, `no replacement: ${grab.app.name} found no other release that passes`, key, null, "empty");
     await grabRelease(grab.app, pick, { fetchFn: this.fetchFn });
     this.counters.replaced++;
     this.log("replaced", j.name, "with", pick.title);
-    this.#finishRefused(j, `${grab.app.name} grabbed ${pick.title} instead`, key, true);
+    this.#finishRefused(j, `${grab.app.name} grabbed ${pick.title} instead`, key, pick.title);
   }
 
   /** The periodic pass: expire old jobs, then release what the rules allow. */

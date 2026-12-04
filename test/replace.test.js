@@ -24,8 +24,9 @@ function fakeApps() {
     const app = u.hostname;
     const json = (body) => ({ ok: true, status: 200, json: async () => body });
     if (u.pathname.endsWith("/history")) {
-      const g = grabs.get(u.searchParams.get("downloadId"));
-      return json({ records: g && g.app === app ? g.records : [] });
+      const id = u.searchParams.get("downloadId");
+      const g = grabs.get(id);
+      return json({ records: g && g.app === app ? g.records.map((r) => ({ downloadId: id, ...r })) : [] });
     }
     if (u.pathname.endsWith("/release") && opts.method === "POST") {
       posts.push({ app, ...JSON.parse(opts.body) });
@@ -108,23 +109,54 @@ test("a refused grab waits (not sent, not failed) until its app knows it; Sonarr
   assert.match(g.store.get(bad).reason, /no replacement: sonarr found no other release that passes/);
 });
 
-test("replacements stop after 3 a day for the same target, and REPLACE_REFUSED=off refuses at once", async (t) => {
+test("one replacement at a time per target, a new one only if it was refused too, at most 3 a day", async (t) => {
   const fake = await startFakeSab();
   const g = await boot(fake);
   t.after(async () => { await g.close(); await fake.close(); });
-  g.apps.releases.set("radarr?movieId=7", [rel("Film.2001.1080p.BluRay-NEW")]);
-  for (let i = 0; i < 4; i++) {
-    const id = await g.add(`Film.2001.1080p.BluRay-BAD${i}`, "movies", makeNzb(`Bad${i}`, { extra: [["setup.exe", 1000]] }));
-    g.apps.grabs.set(id, { app: "radarr", records: [{ eventType: "grabbed", movieId: 7, movie: { title: "Film", year: 2001 } }] });
-    await g.engine.replaceRefused();
-  }
-  assert.equal(g.apps.posts.length, 3, "three replacements, then the cap");
-  const last = g.store.inState("rejected").at(-1);
-  assert.match(last.reason, /no replacement/);
+  const exe = (n) => makeNzb(n, { extra: [["setup.exe", 1000]] });
+  const film = { app: "radarr", records: [{ eventType: "grabbed", movieId: 7, movie: { title: "Film", year: 2001 } }] };
+  const refuse = async (name) => { const id = await g.add(name, "movies", exe(name)); g.apps.grabs.set(id, film); await g.engine.replaceRefused(); return g.store.get(id); };
+  g.apps.releases.set("radarr?movieId=7", ["A", "B", "C", "D"].map((x) => rel(`Film.2001.1080p.BluRay-${x}`)));
+
+  await refuse("Film.2001.1080p.BluRay-BAD0");
+  assert.deepEqual(g.apps.posts.map((p) => p.guid), ["guid-Film.2001.1080p.BluRay-A"]);
+  const second = await refuse("Film.2001.1080p.BluRay-BAD1"); // another bad copy while A is on its way
+  assert.match(second.reason, /no new search: Film\.2001\.1080p\.BluRay-A is already on its way/);
+  assert.equal(g.apps.searches.length, 1);
+
+  await refuse("Film.2001.1080p.BluRay-A"); // the replacement itself is refused: the next one is grabbed
+  await refuse("Film.2001.1080p.BluRay-B");
+  assert.deepEqual(g.apps.posts.map((p) => p.guid.slice(-1)), ["A", "B", "C"]);
+  const capped = await refuse("Film.2001.1080p.BluRay-C");
+  assert.match(capped.reason, /already replaced 3 times today/);
+  assert.equal(g.apps.posts.length, 3);
 
   g.cfg.replaceRefused = false;
-  const now = await g.add("Film.2001.1080p.BluRay-BAD9", "movies", makeNzb("Bad9", { extra: [["setup.exe", 1000]] }));
-  assert.equal(g.store.get(now).state, "rejected");
+  const off = await g.add("Film.2001.1080p.BluRay-BAD9", "movies", exe("Bad9"));
+  assert.equal(g.store.get(off).state, "rejected");
+});
+
+test("a target whose search found nothing is not searched again for a few hours", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  const film = { app: "radarr", records: [{ eventType: "grabbed", movieId: 8, movie: { title: "Rare", year: 1990 } }] };
+  for (const n of ["Rare.1990.German.DL.1080p-X", "Rare.1990.German.DL.720p-Y"]) {
+    const id = await g.add(n, "movies", makeNzb(n, { extra: [["setup.exe", 1000]] }));
+    g.apps.grabs.set(id, film);
+    await g.engine.replaceRefused();
+  }
+  assert.equal(g.apps.searches.length, 1);
+  assert.match(g.store.inState("rejected").at(-1).reason, /nothing passed a few hours ago/);
+});
+
+test("app keys are never in the settings export or the state", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { LIDARR_URL: "http://lidarr:8686", LIDARR_API_KEY: "lidarr-secret", WHISPARR_URL: "http://whisparr:6969", WHISPARR_API_KEY: "whisparr-secret" });
+  t.after(async () => { await g.close(); await fake.close(); });
+  const ui = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const text = (await (await fetch(g.base + "/_/settings/export", { headers: ui })).text()) + (await (await fetch(g.base + "/_/state", { headers: ui })).text());
+  for (const k of ["rk", "sk", "lidarr-secret", "whisparr-secret"]) assert.ok(!text.includes(`"${k}"`) && !text.includes(k + '"'), k);
 });
 
 test("what to search for: movie, album, episode, or the season for a season pack", () => {
@@ -133,5 +165,7 @@ test("what to search for: movie, album, episode, or the season for a season pack
   assert.equal(searchFor([{ episodeId: 5, seriesId: 9, episode: { seasonNumber: 2 } }]).query, "episodeId=5");
   assert.equal(searchFor([{ episodeId: 5, seriesId: 9, episode: { seasonNumber: 2 } }, { episodeId: 6, seriesId: 9, episode: { seasonNumber: 2 } }]).query, "seriesId=9&seasonNumber=2");
   assert.equal(searchFor([{ episodeId: 5, seriesId: 9, episode: { seasonNumber: 2 }, data: { releaseType: "SeasonPack" } }]).key, "season:9:2");
+  const multi = [5, 6].map((e) => ({ episodeId: e, seriesId: 9, episode: { seasonNumber: 2 }, data: { releaseType: "MultiEpisode" } }));
+  assert.equal(searchFor(multi).query, "episodeId=5", "a 2-episode release is not replaced by a whole season");
   assert.equal(pickRelease([rel("A", { rejected: true, rejections: ["Release in queue already meets cutoff", "Not enough seeders"] })]), null);
 });

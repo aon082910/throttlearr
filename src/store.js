@@ -49,7 +49,7 @@ export class Store {
     if (!cols.includes("name_target")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_target TEXT");
     // 0.3.0: replacing refused grabs. refused = why it was refused; replace = pending | replaced | done;
     // replace_key = app and what it was grabbed for ("radarr:movie:12"); replace_tries = app lookups tried.
-    for (const [c, t] of [["refused", "TEXT"], ["replace", "TEXT"], ["replace_key", "TEXT"], ["replace_tries", "INTEGER NOT NULL DEFAULT 0"]]) {
+    for (const [c, t] of [["refused", "TEXT"], ["replace", "TEXT"], ["replace_key", "TEXT"], ["replace_tries", "INTEGER NOT NULL DEFAULT 0"], ["replace_with", "TEXT"]]) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${c} ${t}`);
     }
   }
@@ -134,6 +134,14 @@ export class Store {
   /** How many refused grabs for this target were replaced since ts (a cap stops a search loop). */
   replacedSince(key, ts) {
     return this.db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE replace_key = ? AND replace = 'replaced' AND created >= ?").get(key, ts).c;
+  }
+  /** The latest replacement grabbed for this target since ts (its name in replace_with), if any. */
+  lastReplacement(key, ts) {
+    return this.db.prepare("SELECT * FROM jobs WHERE replace_key = ? AND replace = 'replaced' AND created >= ? ORDER BY created DESC LIMIT 1").get(key, ts) ?? null;
+  }
+  /** Whether a search for this target since ts found nothing that passes (so it is not searched again soon). */
+  searchedEmptySince(key, ts) {
+    return !!this.db.prepare("SELECT 1 FROM jobs WHERE replace_key = ? AND replace = 'empty' AND created >= ? LIMIT 1").get(key, ts);
   }
   /** Names refused for this target before, so a replacement is never one of them. */
   refusedNames(key) {

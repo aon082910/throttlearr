@@ -33,7 +33,9 @@ export async function findGrab(apps, downloadId, { fetchFn = fetch, log = () => 
     try {
       const inc = app.name === "radarr" ? "&includeMovie=true" : app.name === "lidarr" ? "" : "&includeEpisode=true";
       const body = await call(app, `/history?downloadId=${encodeURIComponent(downloadId)}&pageSize=100${inc}`, { fetchFn });
-      const records = (body?.records ?? body ?? []).filter((r) => r.eventType === "grabbed");
+      // Only records for this id: an app that ignored the filter would otherwise hand back someone else's grab.
+      const id = String(downloadId).toLowerCase();
+      const records = (body?.records ?? body ?? []).filter((r) => r.eventType === "grabbed" && String(r.downloadId ?? "").toLowerCase() === id);
       if (records.length) return { app, records };
     } catch (err) {
       log("app-lookup", app.name, err.message);
@@ -49,7 +51,9 @@ export function searchFor(records) {
   if (r.albumId) return { query: `albumId=${r.albumId}`, key: `album:${r.albumId}` };
   if (r.episodeId) {
     const season = r.episode?.seasonNumber;
-    const pack = records.length > 1 || r.data?.releaseType === "SeasonPack";
+    // Sonarr 4 says what the release was; without that (Whisparr) several episodes in one grab count as a pack.
+    const type = r.data?.releaseType;
+    const pack = type ? type === "SeasonPack" : records.length > 1;
     if (pack && r.seriesId && season !== undefined) return { query: `seriesId=${r.seriesId}&seasonNumber=${season}`, key: `season:${r.seriesId}:${season}` };
     return { query: `episodeId=${r.episodeId}`, key: `episode:${r.episodeId}` };
   }
