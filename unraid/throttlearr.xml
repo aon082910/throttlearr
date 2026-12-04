@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.3.3)
+- Security: the generated web page password is no longer printed in the container log. It is written to web-login.txt in the appdata folder (readable only by the container user). Setting UI_PASSWORD removes the file.
 ### 2026-12-04 (0.3.2)
 - Fix: saving one setting on its own (through the API) no longer drops the other saved settings. Before, it could put COUNT_MODE back to "all", and the gate then held everything while SABnzbd had a backlog.
 ### 2026-12-04 (0.3.1)
@@ -214,11 +216,11 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
 
   <Config Name="Web page user" Target="UI_USER" Default="" Mode=""
-          Description="Web page login user (default admin). The web page is always behind a login. If you set no password, a random one is made on first start and printed in the container log. The API for your apps is not affected."
+          Description="Web page login user (default admin). The web page is always behind a login. If you set no password, a random one is made on first start and written to web-login.txt in the appdata folder (it is not printed in the log). The API for your apps is not affected."
           Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Web page password" Target="UI_PASSWORD" Default="" Mode=""
-          Description="Web page password. Leave empty to use the generated one shown in the container log."
+          Description="Web page password. Leave empty to use the generated one in web-login.txt in the appdata folder."
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
   <Config Name="Dry run" Target="DRY_RUN" Default="false" Mode=""
