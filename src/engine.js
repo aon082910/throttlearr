@@ -5,6 +5,7 @@ import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
 import { nameVerdict } from "./namecheck.js";
+import { appsFromConfig, findGrab, searchFor, searchReleases, pickRelease, grabRelease } from "./apps.js";
 
 const HOUR = 3_600_000;
 const MEASURE_CACHE_MS = 5_000; // a burst of grabs (a season search) reuses one reading of the client
@@ -12,6 +13,9 @@ const PAUSED_PAGE = "1000";
 const NAME_TRIES = 3; // lookups (one per tick) before a grab the app has no record of is let go unchecked
 const NAME_BATCH = 25; // lookups per tick at most
 const NAME_TIMEOUT_MS = 5_000;
+const REPLACE_TRIES = 5; // app lookups (one per tick) before a refused grab no app knows is just reported failed
+const REPLACE_PER_DAY = 3; // replacements per movie / episode / season / album a day, so a bad search cannot loop
+const REPLACE_BATCH = 3; // app searches per pass (each takes 20-60 s)
 
 /** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
 async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
@@ -45,7 +49,7 @@ export class Engine {
   constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {}, notify = { push() {} }, fetchFn = fetch }) {
     Object.assign(this, { cfg, store, upstream, now, freeBytes, log, notify, fetchFn });
     // Counted since start (Prometheus copes with the reset on restart).
-    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0, nameMismatch: 0 };
+    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0, nameMismatch: 0, replaced: 0 };
     this.heldAlerted = false;
     this.chain = Promise.resolve();
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
@@ -214,10 +218,8 @@ export class Engine {
       const before = this.cfg.nameCheck === "reject" && meta.name && meta.name !== "download" ? this.store.nameRejected(meta.name) : null;
       const still = before?.name_target ? nameVerdict(meta.name, JSON.parse(before.name_target)) : null;
       if (still) {
-        this.store.insert({ ...job, state: "rejected", reason: `Name check: ${still.reason}`, name_check: `warn: ${still.reason}`, name_target: before.name_target });
-        this.store.event(id, "rejected", `${job.name}: refused before (${still.reason})`);
-        this.counters.rejected++;
         this.counters.nameMismatch++;
+        this.#refuseNew({ ...job, name_check: `warn: ${still.reason}`, name_target: before.name_target }, `Name check: ${still.reason}`, "refused before");
         return { status: true, nzo_ids: [id] };
       }
 
@@ -228,11 +230,7 @@ export class Engine {
         job.size = payloadBytes(info) || null;
         const verdict = nzbVerdict(info, { minPayloadBytes: this.cfg.minPayloadBytes, rejectPassworded: this.cfg.rejectPassworded });
         if (verdict) {
-          this.store.insert({ ...job, state: "rejected", reason: verdict.reason });
-          this.store.event(id, "rejected", `${job.name}: ${verdict.reason}`);
-          this.log("rejected", job.name, verdict.reason);
-          this.counters.rejected++;
-          this.notify.push("rejected", `Refused ${job.name}: ${verdict.reason}`);
+          this.#refuseNew(job, verdict.reason);
           return { status: true, nzo_ids: [id] };
         }
       }
@@ -250,7 +248,7 @@ export class Engine {
           if (paused) reason = "Download client is paused";
           else if (!verdict.ok) reason = verdict.reason;
           // Nobody jumps the queue, except past older jobs held only because their own (other) category is full.
-          else if (this.store.inState("held").some((j) => !(j.reason?.startsWith("Category ") && catKey(j.cat) !== catKey(job.cat)))) reason = "Waiting behind older held jobs";
+          else if (this.store.inState("held").some((j) => j.replace !== "pending" && !(j.reason?.startsWith("Category ") && catKey(j.cat) !== catKey(job.cat)))) reason = "Waiting behind older held jobs";
         } catch (err) {
           reason = "Download client unreachable"; // keep it safe here until the client is back
         }
@@ -330,6 +328,106 @@ export class Engine {
     }
   }
 
+  // ---- refusing, and replacing what was refused ------------------------------------------------------------------
+  #canReplace() {
+    return this.cfg.replaceRefused && appsFromConfig(this.cfg).length > 0;
+  }
+
+  /** A new grab is refused. With REPLACE_REFUSED it is kept (never sent) until a replacement has been looked for. */
+  #refuseNew(job, reason, note = null) {
+    this.counters.rejected++;
+    this.log("rejected", job.name, reason);
+    if (this.#canReplace()) {
+      this.store.insert({ ...job, state: "held", reason: `${reason}. Looking for another release`, refused: reason, replace: "pending" });
+      this.store.event(job.id, "rejected", `${job.name}: ${note ? `${note} (${reason})` : reason}; looking for another release`);
+      return;
+    }
+    this.store.insert({ ...job, state: "rejected", reason });
+    this.store.event(job.id, "rejected", `${job.name}: ${note ? `${note} (${reason})` : reason}`);
+    this.notify.push("rejected", `Refused ${job.name}: ${reason}`);
+  }
+
+  /** A held grab is refused (name check). */
+  #refuseHeld(j, reason) {
+    this.counters.rejected++;
+    if (this.#canReplace()) {
+      this.store.update(j.id, { reason: `${reason}. Looking for another release`, refused: reason, replace: "pending" });
+      this.store.event(j.id, "rejected", `${j.name}: ${reason}; looking for another release`);
+      return;
+    }
+    if (!this.store.transition(j.id, "held", "rejected", { reason })) return;
+    this.store.dropNzb(j.id);
+    this.store.event(j.id, "rejected", `${j.name}: ${reason}`);
+    this.notify.push("rejected", `Refused ${j.name}: ${reason}`);
+  }
+
+  /** Report a refused job failed to the app (it blocklists the release), with a note on what replaced it. */
+  #finishRefused(j, note, key = null, replaced = false) {
+    const reason = `${j.refused ?? j.reason}${note ? ` (${note})` : ""}`;
+    if (!this.store.transition(j.id, "held", "rejected", { reason, replace: replaced ? "replaced" : "done", replace_key: key })) return;
+    this.store.dropNzb(j.id);
+    this.store.event(j.id, replaced ? "replaced" : "rejected", `${j.name}: ${reason}`);
+    this.notify.push(replaced ? "replaced" : "rejected", `Refused ${j.name}: ${reason}`);
+  }
+
+  /**
+   * Replace refused grabs. For each one: find the app that grabbed it, ask that app for its search results for the
+   * same movie, episode, season or album, pick the first release the app accepts that Throttlearr would not refuse,
+   * and tell the app to grab it (so the app tracks and imports it as its own grab). Only then is the refused job
+   * reported failed, so the app's own "redownload failed" search finds the replacement already in its queue.
+   * Runs in the background (a search takes 20-60 s); a second call while one runs waits for it.
+   */
+  replaceRefused() {
+    if (this.replacing) return this.replacing;
+    const run = async () => {
+      const apps = appsFromConfig(this.cfg);
+      const todo = this.store.inState("held").filter((j) => j.replace === "pending").slice(0, REPLACE_BATCH);
+      for (const j of todo) {
+        if (!this.#canReplace()) {
+          this.#finishRefused(j, null);
+          continue;
+        }
+        await this.#replaceOne(j, apps).catch((err) => {
+          this.log("replace", j.name, err.message);
+          this.#replaceTry(j, `replacement failed: ${err.message}`);
+        });
+      }
+    };
+    // .finally runs later, never before this.replacing is set (a pass with nothing to do ends at once).
+    this.replacing = run().finally(() => {
+      this.replacing = null;
+    });
+    return this.replacing;
+  }
+
+  #replaceTry(j, why) {
+    const tries = j.replace_tries + 1;
+    this.store.update(j.id, { replace_tries: tries });
+    if (tries >= REPLACE_TRIES) this.#finishRefused(j, why);
+  }
+
+  async #replaceOne(j, apps) {
+    const grab = await findGrab(apps, j.id, { fetchFn: this.fetchFn, log: this.log });
+    if (!grab) return this.#replaceTry(j, "no app has a record of this grab, so no replacement");
+    const what = searchFor(grab.records);
+    if (!what) return this.#finishRefused(j, "no replacement: cannot tell what it was grabbed for");
+    const key = `${grab.app.name}:${what.key}`;
+    this.store.update(j.id, { replace_key: key });
+    const done = this.store.replacedSince(key, Date.now() - 24 * HOUR);
+    if (done >= REPLACE_PER_DAY) return this.#finishRefused(j, `no replacement: already replaced ${done} times today`, key);
+    const refused = new Set([j.name, ...this.store.refusedNames(key)]);
+    const movie = grab.records[0].movie;
+    // A movie replacement must also pass the name check, or it would only be refused in turn.
+    const check = (r) => !(movie && this.cfg.nameCheck !== "off" && nameVerdict(r.title, { title: movie.title, originalTitle: movie.originalTitle, year: movie.year }));
+    const releases = await searchReleases(grab.app, what.query, { fetchFn: this.fetchFn });
+    const pick = pickRelease(releases, { refused, check });
+    if (!pick) return this.#finishRefused(j, `no replacement: ${grab.app.name} found no other release that passes`, key);
+    await grabRelease(grab.app, pick, { fetchFn: this.fetchFn });
+    this.counters.replaced++;
+    this.log("replaced", j.name, "with", pick.title);
+    this.#finishRefused(j, `${grab.app.name} grabbed ${pick.title} instead`, key, true);
+  }
+
   /** The periodic pass: expire old jobs, then release what the rules allow. */
   /**
    * Name check: look up each new held job in Radarr's history (by the id Throttlearr gave it) and compare the release
@@ -341,7 +439,7 @@ export class Engine {
     if (cfg.nameCheck === "off" || !cfg.radarrUrl || !cfg.radarrKey) return;
     // In reject mode, jobs only warned about earlier (the mode was warn then) are checked again, so they are refused.
     const again = (j) => cfg.nameCheck === "reject" && j.name_check?.startsWith("warn");
-    const todo = this.store.inState("held").filter((j) => (j.name_check === null && j.name_tries < NAME_TRIES) || again(j)).slice(0, NAME_BATCH);
+    const todo = this.store.inState("held").filter((j) => j.replace !== "pending" && ((j.name_check === null && j.name_tries < NAME_TRIES) || again(j))).slice(0, NAME_BATCH);
     for (const j of todo) {
       let grab = null;
       try {
@@ -365,12 +463,10 @@ export class Engine {
         this.store.update(j.id, { name_check: "ok", name_tries: j.name_tries + 1 });
         continue;
       }
-      if (cfg.nameCheck === "reject" && this.store.transition(j.id, "held", "rejected", { reason: `Name check: ${verdict.reason}`, name_check: `warn: ${verdict.reason}`, name_target: JSON.stringify(target) })) {
-        this.store.dropNzb(j.id);
-        this.store.event(j.id, "rejected", `${j.name}: ${verdict.reason}`);
-        this.counters.rejected++;
+      if (cfg.nameCheck === "reject") {
+        this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_target: JSON.stringify(target) });
         this.counters.nameMismatch++;
-        this.notify.push("rejected", `Refused ${j.name}: ${verdict.reason}`);
+        this.#refuseHeld(j, `Name check: ${verdict.reason}`);
       } else {
         this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_tries: j.name_tries + 1, name_target: JSON.stringify(target) });
         this.store.event(j.id, "name-check", `${j.name}: ${verdict.reason}`);
@@ -382,6 +478,7 @@ export class Engine {
 
   async tick() {
     await this.checkNames().catch((err) => this.log("name-check", err.message));
+    this.replaceRefused().catch((err) => this.log("replace", err.message));
     return this.#serial(async () => {
       const now = Date.now();
       if (this.cfg.maxHeldMs > 0) {
@@ -399,7 +496,7 @@ export class Engine {
       this.#heldAlert();
       try {
         await this.#recover();
-        const held = this.store.inState("held");
+        const held = this.store.inState("held").filter((j) => j.replace !== "pending"); // refused ones are never sent
         const flags = this.flags();
         if (!held.length) {
           if (!flags.failOpen) await this.measure().catch(() => {}); // keep the health numbers fresh
@@ -427,7 +524,7 @@ export class Engine {
           await this.#release(j).catch((e) => this.log("release-error", j.name, e.message));
         }
       } catch (err) {
-        for (const j of this.store.inState("held")) if (j.reason !== "Download client unreachable") this.store.update(j.id, { reason: "Download client unreachable" });
+        for (const j of this.store.inState("held")) if (j.replace !== "pending" && j.reason !== "Download client unreachable") this.store.update(j.id, { reason: "Download client unreachable" });
         this.log("tick-error", err.message);
       }
     });

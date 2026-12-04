@@ -41,12 +41,16 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `CATEGORY_LIMITS` | none | Jobs per category, e.g. `tv=10, movies=5` |
 | `WEBHOOK_URL` | none | Discord (or any JSON) webhook for alerts |
 | `ALERT_HELD` | `0` | Alert once when this many jobs are held |
-| `RADARR_URL`, `RADARR_API_KEY` | none | Turns on the name check for held movie grabs |
+| `RADARR_URL`, `RADARR_API_KEY` | none | Radarr: name check for held movie grabs, and replacing refused grabs |
+| `SONARR_URL`, `LIDARR_URL`, `WHISPARR_URL` (each with `_API_KEY`) | none | Replacing refused grabs for that app |
+| `REPLACE_REFUSED` | `on` | A refused grab is replaced: the app that grabbed it is asked for its search results and the first release it accepts that Throttlearr would not refuse is grabbed through the app |
 | `NAME_CHECK` | `warn` | `warn` marks a held grab whose name does not match the movie Radarr grabbed it for; `reject` refuses it (Radarr blocklists it and searches again); `off` |
 | `PORT` | `8085` | Web page and API |
 | `PUID` / `PGID` | `99` / `100` | File ownership |
 
 The name check reads the "grabbed" record Radarr keeps for each held job and compares the release name (title and year) with the movie's title and original title. It catches another film with the same name, a remake from another year, and releases named in another language. It only sees jobs that are held: a grab sent straight to SABnzbd is not checked. If Radarr cannot be reached, nothing waits for it.
+
+When a grab is refused (NZB checks or name check) and the app that grabbed it is set, Throttlearr keeps the refused job (it is never sent) and asks that app for its own search results for the same movie, episode, season or album. The first release the app accepts, that is usenet, is not a name refused before, and passes the name check, is grabbed through the app, so the app tracks and imports it as usual. Only then is the refused job reported failed, so the app blocklists it. At most 3 replacements a day per movie, episode, season or album. If no app knows the grab or nothing passes, the refused job is reported failed as before and the app's own "redownload failed" search takes over.
 
 The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
 

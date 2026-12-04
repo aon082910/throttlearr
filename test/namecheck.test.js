@@ -66,7 +66,7 @@ function fakeRadarr(movies) {
 
 async function boot(fake, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "thr-nc-"));
-  const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p", RADARR_URL: "http://radarr:7878/", RADARR_API_KEY: "radarr-secret", ...env });
+  const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p", RADARR_URL: "http://radarr:7878/", RADARR_API_KEY: "radarr-secret", REPLACE_REFUSED: "off", ...env });
   const store = new Store(dir);
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const engine = new Engine({ cfg, store, upstream });

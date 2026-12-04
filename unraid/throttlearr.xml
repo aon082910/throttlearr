@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.3.0)
+- New: refused grabs are replaced. Throttlearr asks the app that grabbed a refused release (Radarr, Sonarr, Lidarr or Whisparr) for its search results, grabs the first release the app accepts that Throttlearr would not refuse through the app, then reports the refused one failed. Set each app's URL and API key; REPLACE_REFUSED=off turns it off.
 ### 2026-12-04 (0.2.3)
 - Name check: a release refused before is judged again with the current rules before it is refused at once, so a fix to the rules also frees releases refused by the old ones.
 ### 2026-12-04 (0.2.2)
@@ -170,6 +172,34 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Name check" Target="NAME_CHECK" Default="warn" Mode=""
           Description="warn = mark a held movie grab whose name does not match its movie (web page and alerts). reject = refuse it, so Radarr blocklists it and searches again. off = no check. Needs the Radarr URL and key."
           Type="Variable" Display="advanced" Required="false" Mask="false">warn</Config>
+
+  <Config Name="Sonarr URL" Target="SONARR_URL" Default="" Mode=""
+          Description="Optional: Sonarr's address, e.g. http://192.168.1.10:8989. With the key, a refused TV grab is replaced through Sonarr."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Sonarr API key" Target="SONARR_API_KEY" Default="" Mode=""
+          Description="Optional: Sonarr's API key."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Lidarr URL" Target="LIDARR_URL" Default="" Mode=""
+          Description="Optional: Lidarr's address, e.g. http://192.168.1.10:8686. With the key, a refused music grab is replaced through Lidarr."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Lidarr API key" Target="LIDARR_API_KEY" Default="" Mode=""
+          Description="Optional: Lidarr's API key."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Whisparr URL" Target="WHISPARR_URL" Default="" Mode=""
+          Description="Optional: Whisparr's address, e.g. http://192.168.1.10:6969. With the key, a refused grab is replaced through Whisparr."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Whisparr API key" Target="WHISPARR_API_KEY" Default="" Mode=""
+          Description="Optional: Whisparr's API key."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
+          Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."
+          Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
 
   <Config Name="Force priority skips hold" Target="BYPASS_FORCE" Default="true" Mode=""
           Description="Jobs sent with SABnzbd's Force priority are never held (true or false)."

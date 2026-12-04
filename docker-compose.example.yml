@@ -24,6 +24,10 @@ services:
       # RADARR_URL: "http://radarr:7878"       # name check for held movie grabs
       # RADARR_API_KEY: "..."
       # NAME_CHECK: "warn"                     # warn, reject or off
+      # SONARR_URL: "http://sonarr:8989"       # replace refused TV grabs through Sonarr
+      # SONARR_API_KEY: "..."
+      # LIDARR_URL / LIDARR_API_KEY, WHISPARR_URL / WHISPARR_API_KEY likewise
+      # REPLACE_REFUSED: "on"
       TZ: "America/New_York"
     volumes:
       - ./throttlearr-config:/config

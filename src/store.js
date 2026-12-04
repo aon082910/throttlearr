@@ -47,6 +47,11 @@ export class Store {
     if (!cols.includes("name_tries")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_tries INTEGER NOT NULL DEFAULT 0");
     // 0.2.3: the movie a job was compared with (JSON {title, originalTitle, year}), so a refusal can be judged again.
     if (!cols.includes("name_target")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_target TEXT");
+    // 0.3.0: replacing refused grabs. refused = why it was refused; replace = pending | replaced | done;
+    // replace_key = app and what it was grabbed for ("radarr:movie:12"); replace_tries = app lookups tried.
+    for (const [c, t] of [["refused", "TEXT"], ["replace", "TEXT"], ["replace_key", "TEXT"], ["replace_tries", "INTEGER NOT NULL DEFAULT 0"]]) {
+      if (!cols.includes(c)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${c} ${t}`);
+    }
   }
 
   kvGet(k, def = null) {
@@ -75,11 +80,11 @@ export class Store {
   insert(job, now = Date.now()) {
     this.db
       .prepare(
-        `INSERT INTO jobs(id, kind, name, cat, priority, pp, script, size, url, state, reason, created, held_at, name_check, name_target)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO jobs(id, kind, name, cat, priority, pp, script, size, url, state, reason, created, held_at, name_check, name_target, refused, replace)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
       .run(job.id, job.kind, job.name, job.cat ?? null, job.priority ?? 0, job.pp ?? null, job.script ?? null, job.size ?? null, job.url ?? null,
-        job.state, job.reason ?? null, now, job.state === "held" ? now : null, job.name_check ?? null, job.name_target ?? null);
+        job.state, job.reason ?? null, now, job.state === "held" ? now : null, job.name_check ?? null, job.name_target ?? null, job.refused ?? null, job.replace ?? null);
     if (job.nzb) writeFileSync(join(this.heldDir, `${job.id}.nzb`), job.nzb);
   }
   /** A job the gate sent straight on: kept under the client's id so it can be counted and found again. */
@@ -125,6 +130,14 @@ export class Store {
   /** The latest job with this name refused by the name check, if any (the same release from another indexer). */
   nameRejected(name) {
     return this.db.prepare("SELECT * FROM jobs WHERE name = ? AND reason LIKE 'Name check:%' ORDER BY created DESC LIMIT 1").get(name) ?? null;
+  }
+  /** How many refused grabs for this target were replaced since ts (a cap stops a search loop). */
+  replacedSince(key, ts) {
+    return this.db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE replace_key = ? AND replace = 'replaced' AND created >= ?").get(key, ts).c;
+  }
+  /** Names refused for this target before, so a replacement is never one of them. */
+  refusedNames(key) {
+    return this.db.prepare("SELECT name FROM jobs WHERE replace_key = ?").all(key).map((r) => r.name);
   }
   /** A held job with this name and category, if any (duplicate grabs). */
   heldTwin(name, cat) {

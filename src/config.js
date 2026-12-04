@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "REPLACE_REFUSED"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -52,6 +52,7 @@ export function editableValues(cfg) {
     MIN_NZB_MB: String(cfg.minPayloadBytes / 1e6),
     ALERT_HELD: n(cfg.alertHeld),
     NAME_CHECK: cfg.nameCheck,
+    REPLACE_REFUSED: cfg.replaceRefused ? "on" : "off",
   };
 }
 
@@ -78,8 +79,15 @@ export function loadConfig(env = process.env) {
   const upstreamUrl = (env.UPSTREAM_URL ?? "").replace(/\/+$/, "");
   const webhookUrl = (env.WEBHOOK_URL ?? "").trim();
   if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) throw new Error(`WEBHOOK_URL must start with http:// or https://`);
-  const radarrUrl = (env.RADARR_URL ?? "").trim().replace(/\/+$/, "");
-  if (radarrUrl && !/^https?:\/\//i.test(radarrUrl)) throw new Error(`RADARR_URL must start with http:// or https://`);
+  // The *arr apps, for the name check (Radarr) and for replacing refused grabs (all of them).
+  const apps = {};
+  for (const name of ["radarr", "sonarr", "lidarr", "whisparr"]) {
+    const K = name.toUpperCase();
+    const url = (env[`${K}_URL`] ?? "").trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) throw new Error(`${K}_URL must start with http:// or https://`);
+    apps[name] = { url, key: env[`${K}_API_KEY`] ?? "" };
+  }
+  const radarrUrl = apps.radarr.url;
   const cfg = {
     port: num("PORT", 8085),
     configDir: env.CONFIG_DIR ?? "/config",
@@ -118,14 +126,19 @@ export function loadConfig(env = process.env) {
     // page and alert; reject = refuse it (Radarr blocklists it and searches again); off. Needs RADARR_URL and key.
     nameCheck: oneOf("NAME_CHECK", ["off", "warn", "reject"], "warn"),
     radarrUrl,
-    radarrKey: env.RADARR_API_KEY ?? "",
+    radarrKey: apps.radarr.key,
+    apps,
+    // on: a refused grab (NZB checks or name check) is replaced: the app that grabbed it is asked for its search
+    // results, the first release it accepts that Throttlearr would not refuse is grabbed through the app, then the
+    // refused one is reported failed. Needs the app's URL and key.
+    replaceRefused: oneOf("REPLACE_REFUSED", ["on", "off"], "on") === "on",
   };
   // Kept (not enumerable, never sent anywhere) so saved web-page settings can be laid over the same environment.
   Object.defineProperty(cfg, "env", { value: env, enumerable: false });
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "replaceRefused"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,
