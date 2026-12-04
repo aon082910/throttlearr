@@ -33,6 +33,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `UPSTREAM_URL`, `UPSTREAM_API_KEY` | required | Your real SABnzbd |
 | `MAX_ACTIVE` | `3` | Most jobs SABnzbd may hold at once |
 | `COUNT_MODE` | `all` | `own` = count only jobs sent through Throttlearr (use when SABnzbd already has a backlog) |
+| `SEND_PRIORITY` | app's | `high` makes Throttlearr's jobs download before a backlog (use with `COUNT_MODE=own`) |
 | `MAX_ACTIVE_GB` | `0` | Cap on total GB still to download |
 | `ADDS_PER_HOUR` | `0` | Cap on jobs sent per hour |
 | `SCHEDULE` | any time | Allowed hours, e.g. `mon-fri 21:00-07:00` |

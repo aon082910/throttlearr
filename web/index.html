@@ -98,6 +98,7 @@ const post = (path, body = {}) => fetch(path, { method: "POST", headers: { "cont
 
 const FIELDS = [
   ["COUNT_MODE", "Count which jobs (all or own)"],
+  ["SEND_PRIORITY", "Priority in SABnzbd (high, normal, low, empty = app's)"],
   ["MAX_ACTIVE", "Max jobs in SABnzbd"], ["MAX_ACTIVE_GB", "Max GB left to download"], ["ADDS_PER_HOUR", "Adds per hour"],
   ["MIN_FREE_GB", "Minimum free disk GB"], ["SCHEDULE", "Allowed hours (mon-fri 21:00-07:00)"], ["CATEGORY_LIMITS", "Jobs per category (tv=10, movies=5)"],
   ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],

@@ -177,3 +177,17 @@ test("settings export as a file without secrets, and the file loads back", async
   assert.equal(g.cfg.maxActive, 9);
   assert.equal(g.cfg.countMode, "own");
 });
+
+test("SEND_PRIORITY overrides the app's priority on every job sent, held or not", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1", SEND_PRIORITY: "high", INSPECT_URLS: "false" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await api(g.base, { mode: "addurl", name: "http://x/1", nzbname: "One", priority: "-1" });
+  await api(g.base, { mode: "addurl", name: "http://x/2", nzbname: "Two", priority: "0" });
+  fake.finishOne();
+  await g.engine.tick();
+  assert.deepEqual(fake.state.adds.map((a) => a.q.priority), ["1", "1"]);
+  const { loadConfig } = await import("../src/config.js");
+  assert.equal(loadConfig({}).sendPriority, null);
+  assert.throws(() => loadConfig({ SEND_PRIORITY: "force" }), /SEND_PRIORITY must be one of/);
+});

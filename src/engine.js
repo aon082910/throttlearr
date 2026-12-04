@@ -144,7 +144,8 @@ export class Engine {
   }
 
   async #forward(job, nzb) {
-    const common = { nzbname: job.name, cat: job.cat, priority: job.priority, pp: job.pp, script: job.script };
+    const priority = job.priority === 2 ? 2 : this.cfg.sendPriority ?? job.priority; // a Force grab stays Force
+    const common = { nzbname: job.name, cat: job.cat, priority, pp: job.pp, script: job.script };
     const res = job.kind === "url" ? await this.upstream.addUrl({ url: job.url, ...common }) : await this.upstream.addFile({ nzb, name: job.name, ...common });
     this.store.recordAdd();
     // Keep the cached reading true without asking the client again.

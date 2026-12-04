@@ -34,13 +34,14 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
   const n = (v, scale = 1) => String(v === null ? 0 : v / scale);
   return {
     COUNT_MODE: cfg.countMode,
+    SEND_PRIORITY: cfg.sendPriority === null ? "" : { "-1": "low", 0: "normal", 1: "high" }[cfg.sendPriority],
     MAX_ACTIVE: n(cfg.maxActive),
     MAX_ACTIVE_GB: n(cfg.maxActiveBytes, 1e9),
     ADDS_PER_HOUR: n(cfg.addsPerHour),
@@ -87,6 +88,9 @@ export function loadConfig(env = process.env) {
     maxActive: limit("MAX_ACTIVE", 3),
     // all: every job in the client counts toward the limits; own: only jobs that went through Throttlearr.
     countMode: oneOf("COUNT_MODE", ["all", "own"], "all"),
+    // The SABnzbd priority every job Throttlearr sends gets, whatever the app asked for. Empty keeps the app's. "high"
+    // puts our jobs ahead of a backlog already in SABnzbd, which COUNT_MODE=own needs or its slots never free up.
+    sendPriority: { "": null, low: -1, normal: 0, high: 1 }[oneOf("SEND_PRIORITY", ["low", "normal", "high"], "")],
     maxActiveBytes: limit("MAX_ACTIVE_GB", 0, 1e9),
     addsPerHour: limit("ADDS_PER_HOUR", 0),
     minFreeBytes: limit("MIN_FREE_GB", 0, 1e9),
@@ -113,7 +117,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

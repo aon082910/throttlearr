@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.1.9)
+- New: SEND_PRIORITY gives every job Throttlearr sends one SABnzbd priority (high, normal or low). With COUNT_MODE=own and a backlog in SABnzbd, set it to high so Throttlearr's jobs download first instead of waiting behind the backlog.
 ### 2026-12-04 (0.1.8)
 - New: COUNT_MODE=own counts only the jobs that went through Throttlearr. With a large backlog already in SABnzbd, the old way never released anything.
 - Web page: search, category filter, pages, select and bulk Release / Move up / Remove for long held lists, plus each job's place in line (also shown to the apps as a "Position N" label).
@@ -99,6 +101,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Count which jobs" Target="COUNT_MODE" Default="all" Mode=""
           Description="all = every job in SABnzbd counts toward the limits. own = only jobs that went through Throttlearr count, so a backlog already in SABnzbd does not block new grabs (set your apps' Recent priority to High so new grabs also jump that backlog)."
           Type="Variable" Display="always" Required="false" Mask="false">all</Config>
+
+  <Config Name="Priority in SABnzbd" Target="SEND_PRIORITY" Default="" Mode=""
+          Description="Optional: high, normal or low. Every job Throttlearr sends gets this SABnzbd priority. Use high with COUNT_MODE=own when SABnzbd already holds a backlog, so Throttlearr's jobs download first and their slots free up. Empty = keep the app's priority."
+          Type="Variable" Display="always" Required="false" Mask="false"></Config>
 
   <Config Name="Max GB left to download" Target="MAX_ACTIVE_GB" Default="0" Mode=""
           Description="Optional cap on the total gigabytes still to download in SABnzbd. An empty SABnzbd always accepts one job, whatever its size. 0 = no limit."
