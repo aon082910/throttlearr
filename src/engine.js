@@ -72,7 +72,7 @@ export class Engine {
 
   limits() {
     const c = this.cfg;
-    return { maxActive: c.maxActive, maxActiveBytes: c.maxActiveBytes, addsPerHour: c.addsPerHour, minFreeBytes: c.minFreeBytes, windows: c.windows, categoryLimits: c.categoryLimits };
+    return { countMode: c.countMode, maxActive: c.maxActive, maxActiveBytes: c.maxActiveBytes, addsPerHour: c.addsPerHour, minFreeBytes: c.minFreeBytes, windows: c.windows, categoryLimits: c.categoryLimits };
   }
 
   // One thing at a time touches the decision: two grabs arriving together must not both see the same free slot.

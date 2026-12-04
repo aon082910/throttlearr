@@ -82,3 +82,11 @@ test("category limits are read from text", async () => {
   assert.throws(() => parseCategoryLimits("tv"));
   assert.throws(() => parseCategoryLimits("*=3"));
 });
+
+test("a client far over the limit with COUNT_MODE=all says why (found live: 11,747 jobs held everything)", () => {
+  const limits = { countMode: "all", maxActive: 20, maxActiveBytes: null, addsPerHour: null, minFreeBytes: null, windows: [] };
+  const st = (active) => ({ active, bytesLeft: 0, addsLastHour: 0, freeBytes: null });
+  assert.match(admit({ limits, state: st(11747), size: 1, now: new Date() }).reason, /^Download client has 11747 of 20 jobs \(most are not from Throttlearr: COUNT_MODE=own/);
+  assert.equal(admit({ limits, state: st(20), size: 1, now: new Date() }).reason, "Download client has 20 of 20 jobs");
+  assert.equal(admit({ limits: { ...limits, countMode: "own" }, state: st(500), size: 1, now: new Date() }).reason, "Download client has 500 of 20 jobs");
+});

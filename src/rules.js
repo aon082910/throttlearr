@@ -30,11 +30,16 @@ const gb = (b) => `${(b / 1e9).toFixed(b >= 1e11 ? 0 : 1)} GB`;
  */
 export const catKey = (cat) => (cat ? String(cat).toLowerCase() : null);
 
+// Far more jobs in the client than the limit, all counted: most likely a backlog added outside Throttlearr, which then
+// holds everything until it is gone. COUNT_MODE=own counts only the jobs that went through Throttlearr.
+const backlogHint = (limits, state) =>
+  limits.countMode === "all" && state.active >= Math.max(3 * limits.maxActive, limits.maxActive + 10) ? " (most are not from Throttlearr: COUNT_MODE=own counts only its own jobs)" : "";
+
 export function admit({ limits, state, size, now, cat = null }) {
   const sz = size > 0 ? size : 0;
   if (!inAnyWindow(limits.windows, now)) return { ok: false, kind: "window", reason: "Outside the allowed hours" };
   if (limits.maxActive !== null && state.active >= limits.maxActive)
-    return { ok: false, kind: "count", reason: `Download client has ${state.active} of ${limits.maxActive} jobs` };
+    return { ok: false, kind: "count", reason: `Download client has ${state.active} of ${limits.maxActive} jobs${backlogHint(limits, state)}` };
   // A category limit only stops its own category: other jobs may still go (see selectReleases).
   const k = catKey(cat);
   const catMax = k ? limits.categoryLimits?.[k] : undefined;
