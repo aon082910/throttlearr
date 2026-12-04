@@ -1,5 +1,5 @@
 // The generated web page password is never printed in the container log (anyone who can read Docker logs would see
-// it). It is written to a file in the config folder, readable only by the container user, for the owner to look up.
+// it). It is written to a file in the config folder, readable by the container user and its group (on Unraid: the share users), for the owner to look up.
 import { writeFileSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,7 +12,7 @@ export function writeLoginFile(dir, ui) {
     rmSync(path, { force: true });
     return null;
   }
-  writeFileSync(path, `Throttlearr web page login (generated; set UI_USER and UI_PASSWORD to choose your own)\nuser: ${ui.user}\npassword: ${ui.password}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600); // the mode above only applies to a new file
+  writeFileSync(path, `Throttlearr web page login (generated; set UI_USER and UI_PASSWORD to choose your own)\nuser: ${ui.user}\npassword: ${ui.password}\n`, { mode: 0o640 });
+  chmodSync(path, 0o640); // the mode above only applies to a new file
   return path;
 }

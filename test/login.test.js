@@ -11,7 +11,7 @@ test("a generated password is written to web-login.txt; a set UI_PASSWORD remove
   const path = writeLoginFile(dir, { user: "admin", password: "abc123" });
   assert.equal(path, join(dir, LOGIN_FILE));
   assert.match(readFileSync(path, "utf8"), /user: admin\npassword: abc123\n/);
-  if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(path).mode & 0o777, 0o640);
   assert.equal(writeLoginFile(dir, { user: "me", password: null }), null);
   assert.equal(existsSync(path), false);
 });
