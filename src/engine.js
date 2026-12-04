@@ -185,6 +185,21 @@ export class Engine {
         this.log("duplicate", meta.name);
         return { status: true, nzo_ids: [twin.id] };
       }
+      // The same release already in the client's queue (grabbed before Throttlearr, or by another app): answer with
+      // that job's id instead of sending it twice. A lookup failure never blocks the grab.
+      if (meta.name && meta.name !== "download") {
+        const inClient = await this.upstream
+          .queue({ search: meta.name, limit: "20" })
+          .then((q) => (q.slots ?? []).find((s) => s.filename === meta.name && (!meta.cat || catKey(s.cat) === catKey(meta.cat))))
+          .catch(() => null);
+        if (inClient) {
+          const appId = this.store.byUpstream(inClient.nzo_id)?.id ?? inClient.nzo_id;
+          this.counters.duplicates++;
+          this.store.event(appId, "duplicate", `${meta.name}: already in the download client, its id given`);
+          this.log("duplicate", meta.name, "already in the client");
+          return { status: true, nzo_ids: [appId] };
+        }
+      }
       const id = newId();
       const job = { id, kind: payload.nzb ? "file" : "url", url: payload.url ?? null, size: null, state: "held", ...meta };
 

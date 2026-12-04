@@ -29,6 +29,10 @@
   form.set label { display:flex; flex-direction:column; gap:3px; font-size:13px; color:var(--mut); }
   form.set input { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; font-size:14px; }
   form.set input.saved { border-color:var(--acc); }
+  .tools { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .tools input, .tools select { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; font-size:13px; }
+  .tools input[type=search] { flex:1; min-width:180px; }
+  td.c, th.c { width:24px; } td.pos { color:var(--mut); width:34px; }
   .row { display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
 </style>
 </head>
@@ -52,7 +56,14 @@
 
   <div class="card">
     <h2>Held jobs (<span id="heldN">0</span>)</h2>
+    <div class="tools">
+      <input type="search" id="q" placeholder="Search held jobs">
+      <select id="cat"><option value="">All categories</option></select>
+      <button id="b-release">Release selected</button><button id="b-boost">Move up selected</button><button id="b-remove">Remove selected</button>
+      <span class="ev" id="selN"></span>
+    </div>
     <div id="held"></div>
+    <div class="row" id="pager"></div>
   </div>
 
   <div class="card">
@@ -86,6 +97,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const post = (path, body = {}) => fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "throttlearr" }, body: JSON.stringify(body) }).then(load);
 
 const FIELDS = [
+  ["COUNT_MODE", "Count which jobs (all or own)"],
   ["MAX_ACTIVE", "Max jobs in SABnzbd"], ["MAX_ACTIVE_GB", "Max GB left to download"], ["ADDS_PER_HOUR", "Adds per hour"],
   ["MIN_FREE_GB", "Minimum free disk GB"], ["SCHEDULE", "Allowed hours (mon-fri 21:00-07:00)"], ["CATEGORY_LIMITS", "Jobs per category (tv=10, movies=5)"],
   ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],
@@ -118,7 +130,7 @@ function render(s) {
   const u = s.upstream;
   $("stats").replaceChildren(
     stat("SABnzbd", u.ok === null ? "checking" : u.ok ? "online" : "offline", u.ok ? "ok" : u.ok === false ? "bad" : ""),
-    stat("Jobs in SABnzbd", u.active + (s.limits.maxActive ? " / " + s.limits.maxActive : "")),
+    stat(s.countMode === "own" ? "Our jobs in SABnzbd" : "Jobs in SABnzbd", u.active + (s.limits.maxActive ? " / " + s.limits.maxActive : "")),
     stat("Left to download", fmtGB(u.bytesLeft)),
     stat("Held here", String(s.held.length), s.held.length ? "warn" : "")
   );
@@ -135,24 +147,60 @@ function render(s) {
   renderSettings(s.settings);
   $("limits").textContent = parts.join(", ");
 
-  const held = $("held");
-  if (!s.held.length) held.replaceChildren(el("div", "Nothing is waiting.", "empty"));
-  else {
-    const t = el("table"); const h = el("tr"); ["Name", "Size", "Waiting", "Why", ""].forEach((x) => h.append(el("th", x))); t.append(h);
-    for (const j of s.held) {
-      const r = el("tr"); r.append(el("td", j.name, "n"), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
-      const a = el("td"); const rel = el("button", "Release now"); rel.onclick = () => post(`/_/jobs/${j.id}/release`);
-      const bo = el("button", "Move up"); bo.onclick = () => post(`/_/jobs/${j.id}/boost`);
-      const rm = el("button", "Remove"); rm.onclick = () => confirm("Remove this held job? The app will see it as gone.") && post(`/_/jobs/${j.id}/remove`);
-      a.append(rel, " ", bo, " ", rm); r.append(a); t.append(r);
-    }
-    held.replaceChildren(t);
-  }
+  renderHeld(s);
   const rej = $("rejected");
   if (!s.rejected.length) rej.replaceChildren(el("div", "Nothing refused.", "empty"));
   else { const t = el("table"); for (const j of s.rejected) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.reason || "")); t.append(r); } rej.replaceChildren(t); }
   $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
 }
+// The held list keeps its own search, filter, page and selection between the 5-second refreshes.
+const PAGE = 50, PRIO = { "-1": "Low", "0": "Normal", "1": "High", "2": "Force", "-2": "Paused" };
+let last = null, page = 0; const selected = new Set();
+function renderHeld(s) {
+  last = s;
+  const cats = [...new Set(s.held.map((j) => j.cat || "*"))].sort();
+  const cs = $("cat"), cur = cs.value;
+  if ([...cs.options].slice(1).map((o) => o.value).join() !== cats.join()) cs.replaceChildren(el("option", "All categories"), ...cats.map((c) => { const o = el("option", c); o.value = c; return o; }));
+  cs.options[0].value = ""; cs.value = cats.includes(cur) ? cur : "";
+  const q = $("q").value.trim().toLowerCase();
+  const shown = s.held.filter((j) => (!cs.value || (j.cat || "*") === cs.value) && (!q || j.name.toLowerCase().includes(q)));
+  for (const id of [...selected]) if (!s.held.some((j) => j.id === id)) selected.delete(id);
+  $("selN").textContent = selected.size ? selected.size + " selected" : "";
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE)); page = Math.min(page, pages - 1);
+  const held = $("held");
+  if (!shown.length) { held.replaceChildren(el("div", s.held.length ? "No held job matches." : "Nothing is waiting.", "empty")); $("pager").replaceChildren(); return; }
+  const t = el("table"); const h = el("tr");
+  const all = el("input"); all.type = "checkbox"; const slice = shown.slice(page * PAGE, page * PAGE + PAGE);
+  all.checked = slice.every((j) => selected.has(j.id)); all.onchange = () => { slice.forEach((j) => all.checked ? selected.add(j.id) : selected.delete(j.id)); renderHeld(last); };
+  const th0 = el("th", undefined, "c"); th0.append(all); h.append(th0);
+  ["#", "Name", "Category", "Priority", "Size", "Waiting", "Why", ""].forEach((x) => h.append(el("th", x))); t.append(h);
+  for (const j of slice) {
+    const r = el("tr"); const cb = el("input"); cb.type = "checkbox"; cb.checked = selected.has(j.id);
+    cb.onchange = () => { cb.checked ? selected.add(j.id) : selected.delete(j.id); $("selN").textContent = selected.size ? selected.size + " selected" : ""; };
+    const c0 = el("td", undefined, "c"); c0.append(cb);
+    r.append(c0, el("td", String(j.position), "pos"), el("td", j.name, "n"), el("td", j.cat || "*"), el("td", (PRIO[String(j.priority)] || "Normal") + (j.boost ? " +" + j.boost : "")), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
+    const a = el("td"); const rel = el("button", "Release now"); rel.onclick = () => post(`/_/jobs/${j.id}/release`);
+    const bo = el("button", "Move up"); bo.onclick = () => post(`/_/jobs/${j.id}/boost`);
+    const rm = el("button", "Remove"); rm.onclick = () => confirm("Remove this held job? The app will see it as gone.") && post(`/_/jobs/${j.id}/remove`);
+    a.append(rel, " ", bo, " ", rm); r.append(a); t.append(r);
+  }
+  held.replaceChildren(t);
+  const prev = el("button", "Previous"); prev.disabled = page === 0; prev.onclick = () => { page--; renderHeld(last); };
+  const next = el("button", "Next"); next.disabled = page >= pages - 1; next.onclick = () => { page++; renderHeld(last); };
+  $("pager").replaceChildren(prev, el("span", `Page ${page + 1} of ${pages} (${shown.length} shown)`, "ev"), next);
+}
+$("q").oninput = () => { page = 0; last && renderHeld(last); };
+$("cat").onchange = () => { page = 0; last && renderHeld(last); };
+const bulk = (action, ask) => async () => {
+  if (!selected.size) return;
+  if (ask && !confirm(ask.replace("N", selected.size))) return;
+  const ids = [...selected]; selected.clear();
+  await post("/_/jobs/bulk", { action, ids });
+};
+$("b-release").onclick = bulk("release", "Send N held jobs to SABnzbd now, ignoring the limits?");
+$("b-boost").onclick = bulk("boost");
+$("b-remove").onclick = bulk("remove", "Remove N held jobs? The apps will see them as gone.");
+
 async function load() { try { render(await (await fetch("/_/state")).json()); } catch (e) { $("stats").replaceChildren(el("div", "Cannot reach Throttlearr: " + e.message, "bad")); } }
 for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).onchange = (ev) => post("/_/switch", { name: k, value: ev.target.checked });
 load(); setInterval(load, 5000);

@@ -455,7 +455,8 @@ test("a burst of grabs reads the client once, and the cached count still stops a
   for (let i = 0; i < 6; i++) await grab(g.base, `Burst.${i}`);
   assert.equal(fake.state.queue.length, 3, "only three reached the client");
   assert.equal(g.store.heldCount(), 3);
-  assert.equal(fake.state.queueCalls.length, 2, "one reading (two small calls) for the whole burst");
+  assert.equal(fake.state.queueCalls.filter((c) => !c.search).length, 2, "one reading (two small calls) for the whole burst");
+  assert.equal(fake.state.queueCalls.filter((c) => c.search).length, 6, "plus one duplicate lookup per grab");
 });
 
 test("the same release grabbed twice while held gets the same id and is sent once", async (t) => {
@@ -512,4 +513,34 @@ test("COUNT_MODE can be set on the web page and a wrong value is refused", async
   assert.equal(loadConfig({}).countMode, "all");
   assert.equal(loadConfig({ COUNT_MODE: "OWN" }).countMode, "own");
   assert.throws(() => loadConfig({ COUNT_MODE: "some" }), /COUNT_MODE must be one of all, own/);
+});
+
+test("a release already in SABnzbd's queue is not sent again: the app gets that job's id", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "0" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  fake.state.queue.push({ nzo_id: "SABnzbd_nzo_there", filename: "Same.Release", status: "Queued", cat: "tv", mbleft: "1", mb: "1" });
+  assert.deepEqual((await grab(g.base, "Same.Release")).nzo_ids, ["SABnzbd_nzo_there"]);
+  assert.equal(fake.state.adds.length, 0);
+  await grab(g.base, "Same.Release", { cat: "movies" });
+  assert.equal(fake.state.adds.length, 1, "another category is another job");
+});
+
+test("held jobs show their place in line, in the web state and as a label the apps see", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1", UI_USER: "u", UI_PASSWORD: "p" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  await grab(g.base, "Running");
+  const low = (await grab(g.base, "Low", { priority: -1 })).nzo_ids[0];
+  const high = (await grab(g.base, "High", { priority: 1 })).nzo_ids[0];
+  const auth = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const st = await (await fetch(`${g.base}/_/state`, { headers: auth })).json();
+  assert.deepEqual(st.held.map((j) => [j.id, j.position]), [[high, 1], [low, 2]]);
+  const q = await api(g.base, { mode: "queue" });
+  assert.deepEqual(q.queue.slots.find((s) => s.nzo_id === low).labels, ["THROTTLED", "Position 2"]);
+
+  const post = (body) => fetch(`${g.base}/_/jobs/bulk`, { method: "POST", headers: { ...auth, "x-requested-with": "throttlearr", "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+  assert.deepEqual(await post({ action: "remove", ids: [low, "nope"] }), { ok: true, done: 1 });
+  assert.deepEqual(await post({ action: "release", ids: [high] }), { ok: true, done: 1 });
+  assert.equal(g.store.heldCount(), 0);
 });

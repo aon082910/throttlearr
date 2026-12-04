@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createSabHandler } from "./sab.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
+import { releaseOrder } from "./rules.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
 
@@ -82,7 +83,12 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       settings: { values: editableValues(cfg), saved: Object.keys(overrides) },
       alerts: Boolean(cfg.webhookUrl),
       upstream: { url: cfg.upstreamUrl, ...engine.last },
-      held: store.inState("held").map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority, boost: j.boost, since: j.held_at, reason: j.reason })),
+      // In the order they will be released, so the position shown is the real place in line.
+      held: store.inState("held")
+        .map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority === -100 ? 0 : j.priority, boost: j.boost, heldAt: j.held_at, since: j.held_at, reason: j.reason }))
+        .sort(releaseOrder)
+        .map((j, i) => ({ ...j, position: i + 1 })),
+      countMode: cfg.countMode,
       rejected: store.inState("rejected", "expired").slice(-20).reverse().map((j) => ({ id: j.id, name: j.name, reason: j.reason, at: j.created })),
       events: store.recentEvents(40),
       serverTime: Date.now(),
@@ -164,6 +170,18 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         if (m) {
           const ok = m[2] === "release" ? await engine.releaseNow(m[1]) : m[2] === "boost" ? engine.boost(m[1]) : engine.remove(m[1]);
           return sendJson(res, { ok });
+        }
+        if (path === "/_/jobs/bulk") {
+          // Several held jobs at once: release (ignores the limits, like Release now), boost, or remove.
+          const ids = Array.isArray(body.ids) ? body.ids.slice(0, 1000).map(String) : [];
+          if (!["release", "boost", "remove"].includes(body.action)) return sendJson(res, { error: "unknown action" }, 400);
+          let done = 0;
+          for (const id of ids) {
+            const ok = body.action === "release" ? await engine.releaseNow(id).catch(() => false) : body.action === "boost" ? engine.boost(id) : engine.remove(id);
+            if (ok) done++;
+          }
+          store.event(null, "bulk", `${body.action} ${done} of ${ids.length} held jobs from the web page`);
+          return sendJson(res, { ok: true, done });
         }
         if (path === "/_/settings") {
           try {
