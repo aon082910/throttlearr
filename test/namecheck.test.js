@@ -133,6 +133,12 @@ test("reject mode refuses a mismatch (the app sees it failed) and waits for the 
   assert.notEqual(again, bad);
   assert.equal(g.store.get(again).state, "rejected");
   assert.match(g.store.get(again).reason, /Name check: Name says 1961/);
+
+  // A refusal the current rules would not make (rules fixed since) is not reused: the grab is held as usual.
+  g.store.update(again, { name_target: JSON.stringify({ title: "101 Dalmatians", year: 1961 }) });
+  g.engine.setFlag("paused", true);
+  const third = await g.add("101.Dalmatians.1961.1080p.Bluray.x264-RetroPeeps");
+  assert.equal(g.store.get(third).state, "held");
 });
 
 test("a Radarr that is down never blocks releases, and the Radarr key is not editable or exported", async (t) => {

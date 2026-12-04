@@ -45,6 +45,8 @@ export class Store {
     const cols = this.db.prepare("PRAGMA table_info(jobs)").all().map((c) => c.name);
     if (!cols.includes("name_check")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_check TEXT");
     if (!cols.includes("name_tries")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_tries INTEGER NOT NULL DEFAULT 0");
+    // 0.2.3: the movie a job was compared with (JSON {title, originalTitle, year}), so a refusal can be judged again.
+    if (!cols.includes("name_target")) this.db.exec("ALTER TABLE jobs ADD COLUMN name_target TEXT");
   }
 
   kvGet(k, def = null) {
@@ -73,11 +75,11 @@ export class Store {
   insert(job, now = Date.now()) {
     this.db
       .prepare(
-        `INSERT INTO jobs(id, kind, name, cat, priority, pp, script, size, url, state, reason, created, held_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO jobs(id, kind, name, cat, priority, pp, script, size, url, state, reason, created, held_at, name_check, name_target)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
       )
       .run(job.id, job.kind, job.name, job.cat ?? null, job.priority ?? 0, job.pp ?? null, job.script ?? null, job.size ?? null, job.url ?? null,
-        job.state, job.reason ?? null, now, job.state === "held" ? now : null);
+        job.state, job.reason ?? null, now, job.state === "held" ? now : null, job.name_check ?? null, job.name_target ?? null);
     if (job.nzb) writeFileSync(join(this.heldDir, `${job.id}.nzb`), job.nzb);
   }
   /** A job the gate sent straight on: kept under the client's id so it can be counted and found again. */

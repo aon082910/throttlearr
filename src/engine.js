@@ -210,10 +210,12 @@ export class Engine {
 
       // 0. The same release name was refused by the name check before (the app found it again on another indexer,
       //    which its blocklist does not cover): refuse it at once, so the app blocklists this copy too.
+      //    It is judged again with today's rules against the same movie; an old refusal without the movie is not reused.
       const before = this.cfg.nameCheck === "reject" && meta.name && meta.name !== "download" ? this.store.nameRejected(meta.name) : null;
-      if (before) {
-        this.store.insert({ ...job, state: "rejected", reason: before.reason, name_check: before.name_check });
-        this.store.event(id, "rejected", `${job.name}: refused before (${before.reason.slice(12)})`);
+      const still = before?.name_target ? nameVerdict(meta.name, JSON.parse(before.name_target)) : null;
+      if (still) {
+        this.store.insert({ ...job, state: "rejected", reason: `Name check: ${still.reason}`, name_check: `warn: ${still.reason}`, name_target: before.name_target });
+        this.store.event(id, "rejected", `${job.name}: refused before (${still.reason})`);
         this.counters.rejected++;
         this.counters.nameMismatch++;
         return { status: true, nzo_ids: [id] };
@@ -357,19 +359,20 @@ export class Engine {
         continue;
       }
       const m = grab.movie;
-      const verdict = nameVerdict(j.name, { title: m.title, originalTitle: m.originalTitle, year: m.year });
+      const target = { title: m.title, originalTitle: m.originalTitle, year: m.year };
+      const verdict = nameVerdict(j.name, target);
       if (!verdict) {
         this.store.update(j.id, { name_check: "ok", name_tries: j.name_tries + 1 });
         continue;
       }
-      if (cfg.nameCheck === "reject" && this.store.transition(j.id, "held", "rejected", { reason: `Name check: ${verdict.reason}`, name_check: `warn: ${verdict.reason}` })) {
+      if (cfg.nameCheck === "reject" && this.store.transition(j.id, "held", "rejected", { reason: `Name check: ${verdict.reason}`, name_check: `warn: ${verdict.reason}`, name_target: JSON.stringify(target) })) {
         this.store.dropNzb(j.id);
         this.store.event(j.id, "rejected", `${j.name}: ${verdict.reason}`);
         this.counters.rejected++;
         this.counters.nameMismatch++;
         this.notify.push("rejected", `Refused ${j.name}: ${verdict.reason}`);
       } else {
-        this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_tries: j.name_tries + 1 });
+        this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_tries: j.name_tries + 1, name_target: JSON.stringify(target) });
         this.store.event(j.id, "name-check", `${j.name}: ${verdict.reason}`);
         this.counters.nameMismatch++;
         this.notify.push("name-check", `Name check: ${j.name}: ${verdict.reason}`);
