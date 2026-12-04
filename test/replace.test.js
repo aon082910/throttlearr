@@ -168,4 +168,5 @@ test("what to search for: movie, album, episode, or the season for a season pack
   const multi = [5, 6].map((e) => ({ episodeId: e, seriesId: 9, episode: { seasonNumber: 2 }, data: { releaseType: "MultiEpisode" } }));
   assert.equal(searchFor(multi).query, "episodeId=5", "a 2-episode release is not replaced by a whole season");
   assert.equal(pickRelease([rel("A", { rejected: true, rejections: ["Release in queue already meets cutoff", "Not enough seeders"] })]), null);
+  assert.equal(pickRelease([rel("Second", { releaseWeight: 5 }), rel("First", { releaseWeight: 2 })]).title, "First", "in the app's order of preference");
 });

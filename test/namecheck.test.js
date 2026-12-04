@@ -33,6 +33,8 @@ test("sequel numbers, Part N and spelling do not count as a different film (foun
   ok("Henry.II.Portrait.of.a.Serial.Killer.1996.720p.BluRay.x264-GUACAMOLE", "Henry: Portrait of a Serial Killer, Part 2", 1996);
   ok("The.Matrix.2.Reloaded.2003.1080p.BluRay", "The Matrix Reloaded", 2003);
   ok("Terminator.2.Judgement.Day.1991.Extended.REMASTERED.1080p.BluRay", "Terminator 2: Judgment Day", 1991);
+  ok("Peter.Pan.Return.to.Never.Land.2002.1080p.DSNP.WEB-DL.DDP5.1.H.264-BLOOM", "Return to Never Land", 2002);
+  ok("Cocaine.Cowboys.3.How.to.Make.Money.Selling.Drugs.2012.720p.BluRay", "How to Make Money Selling Drugs", 2012);
   assert.ok(nameVerdict("Matrix.2.Reloaded.2003.German.AC3.DL.1080p", { title: "Ab durch die Hecke", year: 2003 }));
 });
 
@@ -48,7 +50,7 @@ test("grabs that matched in the review rarely raise a warning (negative control)
   const rows = load("namecheck-pass.jsonl");
   const flagged = rows.filter(judge);
   // 25 of 624: mostly German titles and real mix-ups ("Adam and Steve" for "Adam and Eve"); some number words.
-  assert.ok(flagged.length <= 20, `${flagged.length} of ${rows.length} flagged`);
+  assert.ok(flagged.length <= 18, `${flagged.length} of ${rows.length} flagged`);
   assert.equal(judge({ release: "The.Surfer.2024.PROPER.1080p", target_title: "The Surfer", target_year: 2025 }), null, "a year off by one is fine");
 });
 

@@ -85,7 +85,11 @@ export function nameVerdict(release, target) {
     const want = targetNames(target, opts);
     return parts.map((x) => normTitle(x, opts)).some((g) => g && want.has(g));
   };
-  const titleOk = same() || same({ dropNumbers: true });
+  // A franchise name in front ("Peter Pan Return to Never Land" for "Return to Never Land") is the same film, when
+  // the whole title (of 2 words or more) ends the name.
+  const full = [target.title, target.originalTitle].filter((t) => t && String(t).trim().split(/\s+/).length >= 2).map((t) => normTitle(t, { dropNumbers: true }));
+  const prefixed = parts.some((x) => { const g = normTitle(x, { dropNumbers: true }); return full.some((f) => f && g.length > f.length && g.endsWith(f)); });
+  const titleOk = same() || same({ dropNumbers: true }) || prefixed;
   const yearOk = !p.year || !target.year || Math.abs(p.year - target.year) <= 1;
   const label = `${target.title}${target.year ? ` (${target.year})` : ""}`;
   if (!yearOk) return { kind: "year", reason: `Name says ${p.year}, the app grabbed it for ${label}` };

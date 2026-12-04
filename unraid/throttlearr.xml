@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.3.1)
+- Replacement picks in the app's own order of preference, and the name check accepts a franchise name in front of the title ("Peter Pan Return to Never Land" for Return to Never Land), so the pick is the one the app would take and its own re-search does not grab a second copy.
 ### 2026-12-04 (0.3.0)
 - New: refused grabs are replaced. Throttlearr asks the app that grabbed a refused release (Radarr, Sonarr, Lidarr or Whisparr) for its search results, grabs the first release the app accepts that Throttlearr would not refuse through the app, then reports the refused one failed. Set each app's URL and API key; REPLACE_REFUSED=off turns it off.
 ### 2026-12-04 (0.2.3)

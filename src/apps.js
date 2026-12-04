@@ -75,8 +75,10 @@ const QUEUE_ONLY = /queue/i;
  */
 export function pickRelease(releases, { refused = new Set(), check = () => true } = {}) {
   const lower = new Set([...refused].map((n) => String(n).toLowerCase()));
+  // The app's preference order (releaseWeight: 0 = its first choice), so the pick is the one the app would take.
+  const ordered = [...(releases ?? [])].sort((a, b) => (a.releaseWeight ?? 0) - (b.releaseWeight ?? 0));
   return (
-    (releases ?? []).find((r) => {
+    ordered.find((r) => {
       if (r.protocol !== "usenet" || r.downloadAllowed === false || r.temporarilyRejected) return false;
       if (r.rejected && !(r.rejections ?? []).every((x) => QUEUE_ONLY.test(x))) return false;
       if (lower.has(String(r.title).toLowerCase())) return false;
