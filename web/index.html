@@ -25,6 +25,11 @@
   code { background:var(--bg); padding:1px 6px; border-radius:4px; word-break:break-all; }
   .empty { color:var(--mut); padding:6px 0; }
   .ev { font-size:13px; color:var(--mut); } .ev div { padding:2px 0; }
+  form.set { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px 14px; }
+  form.set label { display:flex; flex-direction:column; gap:3px; font-size:13px; color:var(--mut); }
+  form.set input { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; font-size:14px; }
+  form.set input.saved { border-color:var(--acc); }
+  .row { display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
 </style>
 </head>
 <body>
@@ -56,9 +61,15 @@
   </div>
 
   <div class="card">
+    <h2>Limits</h2>
+    <form class="set" id="set"></form>
+    <div class="row"><button id="save">Save</button><button id="reset">Use the template values</button><span class="ev" id="setmsg"></span></div>
+    <div class="ev" style="margin-top:8px">Changes apply at once and survive restarts. A blue box was changed here and overrides the template (environment) value. 0 means no limit. Now: <span id="limits"></span></div>
+  </div>
+
+  <div class="card">
     <h2>Connect your apps</h2>
     <div>In Sonarr/Radarr add a <b>SABnzbd</b> download client with this host and port, and API key <code id="key">…</code></div>
-    <div class="ev" style="margin-top:6px">Limits shown here are set with environment variables (restart to change): <span id="limits"></span></div>
   </div>
 
   <div class="card">
@@ -73,6 +84,32 @@ const ago = (t, now) => { const s = Math.max(0, Math.round((now - t) / 1000)); r
 // Every name comes from an indexer, so it is never put into the page as HTML: only textContent.
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const post = (path, body = {}) => fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "throttlearr" }, body: JSON.stringify(body) }).then(load);
+
+const FIELDS = [
+  ["MAX_ACTIVE", "Max jobs in SABnzbd"], ["MAX_ACTIVE_GB", "Max GB left to download"], ["ADDS_PER_HOUR", "Adds per hour"],
+  ["MIN_FREE_GB", "Minimum free disk GB"], ["SCHEDULE", "Allowed hours (mon-fri 21:00-07:00)"], ["CATEGORY_LIMITS", "Jobs per category (tv=10, movies=5)"],
+  ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],
+];
+let editing = false;
+function renderSettings(st) {
+  if (editing) return; // never overwrite what someone is typing
+  $("set").replaceChildren(...FIELDS.map(([k, label]) => {
+    const l = el("label", label); const i = el("input"); i.name = k; i.value = st.values[k] ?? "";
+    if (st.saved.includes(k)) i.className = "saved";
+    i.oninput = () => { editing = true; };
+    i.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("save").click(); } };
+    l.append(i); return l;
+  }));
+}
+async function saveSettings(body) {
+  const r = await fetch("/_/settings", { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "throttlearr" }, body: JSON.stringify(body) });
+  const out = await r.json();
+  $("setmsg").textContent = out.ok ? "Saved." : out.error; $("setmsg").className = out.ok ? "ev ok" : "ev bad";
+  if (out.ok) { editing = false; load(); }
+}
+$("set").onsubmit = (e) => e.preventDefault();
+$("save").onclick = () => saveSettings({ values: Object.fromEntries([...$("set").querySelectorAll("input")].map((i) => [i.name, i.value])) });
+$("reset").onclick = () => confirm("Drop the values changed here and use the template values?") && saveSettings({ reset: true });
 
 function stat(label, value, cls) { const d = el("div", undefined, "stat"); d.append(el("b", value, cls), el("span", label)); return d; }
 
@@ -93,6 +130,9 @@ function render(s) {
   if (l.addsPerHour) parts.push(l.addsPerHour + " adds/hour");
   if (l.minFreeBytes) parts.push("keep " + fmtGB(l.minFreeBytes) + " free");
   parts.push(l.windows.length ? l.windows.length + " time window(s)" : "any time");
+  const cats = Object.entries(l.categoryLimits || {}); if (cats.length) parts.push(cats.map(([k, v]) => k + " " + v).join(", "));
+  parts.push(s.alerts ? "alerts on" : "alerts off");
+  renderSettings(s.settings);
   $("limits").textContent = parts.join(", ");
 
   const held = $("held");

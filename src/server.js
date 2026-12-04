@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createSabHandler } from "./sab.js";
+import { applySettings, settingsOverrides, editableValues } from "./config.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
 
@@ -24,7 +25,26 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
-export function createServer({ cfg, store, engine, upstream, version }) {
+export function createServer({ cfg, store, engine, upstream, version, log = () => {} }) {
+  // Settings saved from the web page sit on top of the environment. A saved value the current version rejects is
+  // dropped with a log line rather than stopping the gate.
+  let overrides = {};
+  try {
+    overrides = JSON.parse(store.kvGet("settings") ?? "{}");
+    applySettings(cfg, overrides);
+  } catch (err) {
+    log("settings", `saved web-page settings ignored: ${err.message}`);
+    overrides = {};
+    applySettings(cfg, {});
+  }
+  const saveSettings = (next) => {
+    applySettings(cfg, next); // throws on a bad value, before anything is saved
+    overrides = next;
+    store.kvSet("settings", JSON.stringify(next));
+    engine.measured = null;
+    engine.kick();
+  };
+
   let apiKey = cfg.apiKey || store.kvGet("apiKey");
   if (!apiKey) {
     apiKey = randomBytes(16).toString("hex");
@@ -59,6 +79,8 @@ export function createServer({ cfg, store, engine, upstream, version }) {
       apiKey,
       flags,
       limits: engine.limits(),
+      settings: { values: editableValues(cfg), saved: Object.keys(overrides) },
+      alerts: Boolean(cfg.webhookUrl),
       upstream: { url: cfg.upstreamUrl, ...engine.last },
       held: store.inState("held").map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority, boost: j.boost, since: j.held_at, reason: j.reason })),
       rejected: store.inState("rejected", "expired").slice(-20).reverse().map((j) => ({ id: j.id, name: j.name, reason: j.reason, at: j.created })),
@@ -70,7 +92,19 @@ export function createServer({ cfg, store, engine, upstream, version }) {
   const metrics = () => {
     const held = store.heldCount();
     const l = engine.last;
+    const rows = store.inState("held");
+    const oldest = rows.reduce((m, j) => Math.min(m, j.held_at ?? Infinity), Infinity);
+    const counter = (name, help, value) => [`# HELP throttlearr_${name} ${help}`, `# TYPE throttlearr_${name} counter`, `throttlearr_${name} ${value}`];
+    const c = engine.counters;
     return [
+      ...counter("sent_total", "Grabs sent straight to the client since start", c.sent),
+      ...counter("released_total", "Held jobs released since start", c.released),
+      ...counter("rejected_total", "NZBs refused by the checks since start", c.rejected),
+      ...counter("expired_total", "Held jobs given up on since start", c.expired),
+      ...counter("duplicates_total", "Grabs answered with an already held job since start", c.duplicates),
+      ...counter("url_fetch_failed_total", "NZB URLs that could not be fetched for checking since start", c.urlFetchFailed),
+      "# TYPE throttlearr_held_bytes gauge", `throttlearr_held_bytes ${rows.reduce((t, j) => t + (j.size ?? 0), 0)}`,
+      "# TYPE throttlearr_oldest_held_seconds gauge", `throttlearr_oldest_held_seconds ${oldest === Infinity ? 0 : Math.round((Date.now() - oldest) / 1000)}`,
       "# TYPE throttlearr_held_jobs gauge", `throttlearr_held_jobs ${held}`,
       "# TYPE throttlearr_upstream_up gauge", `throttlearr_upstream_up ${l.ok ? 1 : 0}`,
       "# TYPE throttlearr_upstream_active_jobs gauge", `throttlearr_upstream_active_jobs ${l.active}`,
@@ -130,6 +164,15 @@ export function createServer({ cfg, store, engine, upstream, version }) {
         if (m) {
           const ok = m[2] === "release" ? await engine.releaseNow(m[1]) : m[2] === "boost" ? engine.boost(m[1]) : engine.remove(m[1]);
           return sendJson(res, { ok });
+        }
+        if (path === "/_/settings") {
+          try {
+            saveSettings(body.reset ? {} : settingsOverrides(cfg, body.values ?? {}));
+          } catch (err) {
+            return sendJson(res, { ok: false, error: err.message }, 400);
+          }
+          store.event(null, "settings", body.reset ? "settings reset to the environment" : `settings saved: ${Object.keys(overrides).join(", ") || "same as the environment"}`);
+          return sendJson(res, { ok: true, settings: { values: editableValues(cfg), saved: Object.keys(overrides) } });
         }
         if (path === "/_/switch") {
           engine.setFlag(body.name, !!body.value);

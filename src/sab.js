@@ -213,6 +213,8 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
         }
         case "addurl": {
           const m = meta();
+          // With no nzbname the name is a guess from the URL; the indexer's own file name replaces it if it gives one.
+          if (!m.name) m.nameGuessed = true;
           m.name = m.name || nameOf(String(q.name).split("/").pop()?.split("?")[0]) || "download";
           return json(await engine.add(m, { url: q.name }));
         }

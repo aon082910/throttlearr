@@ -18,6 +18,8 @@ services:
       # ADDS_PER_HOUR: "60"                    # e.g. TorBox allows 60 NZB adds per hour
       # SCHEDULE: "mon-fri 21:00-07:00; sat,sun 00:00-00:00"
       # MIN_FREE_GB: "100"                     # needs the downloads folder mounted below
+      # CATEGORY_LIMITS: "tv=10, movies=5"     # jobs per category
+      # WEBHOOK_URL: "https://discord.com/api/webhooks/..."   # alerts
       TZ: "America/New_York"
     volumes:
       - ./throttlearr-config:/config

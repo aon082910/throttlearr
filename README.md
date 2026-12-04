@@ -36,10 +36,13 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `ADDS_PER_HOUR` | `0` | Cap on jobs sent per hour |
 | `SCHEDULE` | any time | Allowed hours, e.g. `mon-fri 21:00-07:00` |
 | `MIN_FREE_GB` | `0` | Stop releasing when free space gets low |
+| `CATEGORY_LIMITS` | none | Jobs per category, e.g. `tv=10, movies=5` |
+| `WEBHOOK_URL` | none | Discord (or any JSON) webhook for alerts |
+| `ALERT_HELD` | `0` | Alert once when this many jobs are held |
 | `PORT` | `8085` | Web page and API |
 | `PUID` / `PGID` | `99` / `100` | File ownership |
 
-More options (NZB checks, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
+The limits can also be changed on the web page; those changes apply at once, survive restarts and can be reset to the variables. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
 
 ## Help
 

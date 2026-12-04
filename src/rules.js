@@ -24,15 +24,22 @@ const gb = (b) => `${(b / 1e9).toFixed(b >= 1e11 ? 0 : 1)} GB`;
 
 /**
  * May one more job go to the download client now? The first rule that says no is the reason shown in the UI.
- * limits: {maxActive, maxActiveBytes, addsPerHour, minFreeBytes, windows} (null = no limit)
- * state:  {active, bytesLeft, addsLastHour, freeBytes} (null = unknown, never blocks)
- * size:   bytes of the candidate, or null
+ * limits: {maxActive, maxActiveBytes, addsPerHour, minFreeBytes, windows, categoryLimits?} (null = no limit)
+ * state:  {active, bytesLeft, addsLastHour, freeBytes, byCat?} (null = unknown, never blocks)
+ * size:   bytes of the candidate, or null; cat: its category, or null
  */
-export function admit({ limits, state, size, now }) {
+export const catKey = (cat) => (cat ? String(cat).toLowerCase() : null);
+
+export function admit({ limits, state, size, now, cat = null }) {
   const sz = size > 0 ? size : 0;
   if (!inAnyWindow(limits.windows, now)) return { ok: false, kind: "window", reason: "Outside the allowed hours" };
   if (limits.maxActive !== null && state.active >= limits.maxActive)
     return { ok: false, kind: "count", reason: `Download client has ${state.active} of ${limits.maxActive} jobs` };
+  // A category limit only stops its own category: other jobs may still go (see selectReleases).
+  const k = catKey(cat);
+  const catMax = k ? limits.categoryLimits?.[k] : undefined;
+  if (catMax !== undefined && (state.byCat?.[k] ?? 0) >= catMax)
+    return { ok: false, kind: "cat", reason: `Category ${k} has ${state.byCat?.[k] ?? 0} of ${catMax} jobs` };
   // An idle client takes one job whatever its size, or a job bigger than the limit would wait for ever.
   if (limits.maxActiveBytes !== null && state.active > 0 && (state.bytesLeft ?? 0) + sz > limits.maxActiveBytes)
     return { ok: false, kind: "bytes", reason: `Download client has ${gb(state.bytesLeft ?? 0)} left of ${gb(limits.maxActiveBytes)}` };
@@ -45,8 +52,10 @@ export function admit({ limits, state, size, now }) {
 }
 
 /** The state after one more job was sent, so a pass can send several without asking the client again. */
-export function afterSend(state, size) {
-  return { ...state, active: state.active + 1, bytesLeft: (state.bytesLeft ?? 0) + (size > 0 ? size : 0), addsLastHour: state.addsLastHour + 1 };
+export function afterSend(state, size, cat = null) {
+  const k = catKey(cat);
+  const byCat = state.byCat && k && k in state.byCat ? { ...state.byCat, [k]: state.byCat[k] + 1 } : state.byCat;
+  return { ...state, active: state.active + 1, bytesLeft: (state.bytesLeft ?? 0) + (size > 0 ? size : 0), addsLastHour: state.addsLastHour + 1, byCat };
 }
 
 /** Release order: manual boost first, then SABnzbd priority, then oldest first. */
@@ -55,8 +64,9 @@ export function releaseOrder(a, b) {
 }
 
 /**
- * Which held jobs may go now. Every rule here is about the client as a whole, so the first "no" ends the pass:
- * later jobs would wait for the same reason, and skipping a big job for a small one would starve it.
+ * Which held jobs may go now. The rules about the client as a whole end the pass at the first "no": later jobs would
+ * wait for the same reason, and skipping a big job for a small one would starve it. A full category only holds back
+ * its own jobs; the pass goes on with the others.
  */
 export function selectReleases(held, { limits, state, now }) {
   const sorted = [...held].sort(releaseOrder);
@@ -64,10 +74,14 @@ export function selectReleases(held, { limits, state, now }) {
   const waiting = new Map();
   let s = state;
   for (let i = 0; i < sorted.length; i++) {
-    const v = admit({ limits, state: s, size: sorted[i].size, now });
+    const v = admit({ limits, state: s, size: sorted[i].size, now, cat: sorted[i].cat });
     if (v.ok) {
       selected.push(sorted[i]);
-      s = afterSend(s, sorted[i].size);
+      s = afterSend(s, sorted[i].size, sorted[i].cat);
+      continue;
+    }
+    if (v.kind === "cat") {
+      waiting.set(sorted[i].id, v.reason);
       continue;
     }
     for (let j = i; j < sorted.length; j++) waiting.set(sorted[j].id, v.reason);

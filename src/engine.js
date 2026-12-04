@@ -1,13 +1,32 @@
 // The engine decides, for every new download, "send it to the client now" or "keep it here", and later releases
 // held ones when the rules say there is room. The rules themselves are in rules.js; this file does the I/O around them.
 import { statfsSync } from "node:fs";
-import { admit, selectReleases, afterSend } from "./rules.js";
+import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
 
 const HOUR = 3_600_000;
 const MEASURE_CACHE_MS = 5_000; // a burst of grabs (a season search) reuses one reading of the client
 const PAUSED_PAGE = "1000";
+
+/** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
+async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
+  if (!/^https?:\/\//i.test(url)) throw new Error("not an http(s) URL");
+  const res = await fetchFn(url, { signal: AbortSignal.timeout(30_000), redirect: "follow" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (Number(res.headers.get("content-length")) > maxBytes) throw new Error("larger than MAX_NZB_MB");
+  const chunks = [];
+  let n = 0;
+  for await (const c of res.body) {
+    n += c.length;
+    if (n > maxBytes) throw new Error("larger than MAX_NZB_MB");
+    chunks.push(c);
+  }
+  const nzb = Buffer.concat(chunks);
+  if (!/<nzb[\s>]/i.test(nzb.subarray(0, 65_536).toString("utf8"))) throw new Error("the answer is not an NZB");
+  const cd = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(res.headers.get("content-disposition") ?? "")?.[1];
+  return { nzb, fileName: cd ? decodeURIComponent(cd).replace(/\.nzb$/i, "").trim() : null };
+}
 
 function diskFree(path) {
   try {
@@ -19,8 +38,11 @@ function diskFree(path) {
 }
 
 export class Engine {
-  constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {} }) {
-    Object.assign(this, { cfg, store, upstream, now, freeBytes, log });
+  constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {}, notify = { push() {} }, fetchFn = fetch }) {
+    Object.assign(this, { cfg, store, upstream, now, freeBytes, log, notify, fetchFn });
+    // Counted since start (Prometheus copes with the reset on restart).
+    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0 };
+    this.heldAlerted = false;
     this.chain = Promise.resolve();
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
     this.timer = null;
@@ -41,7 +63,7 @@ export class Engine {
 
   limits() {
     const c = this.cfg;
-    return { maxActive: c.maxActive, maxActiveBytes: c.maxActiveBytes, addsPerHour: c.addsPerHour, minFreeBytes: c.minFreeBytes, windows: c.windows };
+    return { maxActive: c.maxActive, maxActiveBytes: c.maxActiveBytes, addsPerHour: c.addsPerHour, minFreeBytes: c.minFreeBytes, windows: c.windows, categoryLimits: c.categoryLimits };
   }
 
   // One thing at a time touches the decision: two grabs arriving together must not both see the same free slot.
@@ -64,18 +86,32 @@ export class Engine {
       const pausedSlots = (p.slots ?? []).filter((s) => s.status === "Paused");
       const total = Number(q.noofslots_total ?? q.noofslots) || (q.slots ?? []).length;
       const pausedMb = pausedSlots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0);
+      // Per category: SABnzbd's cat filter narrows the slots but not the counts, so ask for a page just big enough to
+      // see whether the category is full (its limit, plus room for its jobs paused by hand).
+      const pausedByCat = {};
+      for (const s of pausedSlots) pausedByCat[catKey(s.cat)] = (pausedByCat[catKey(s.cat)] ?? 0) + 1;
+      const byCat = {};
+      await Promise.all(
+        Object.entries(this.cfg.categoryLimits ?? {}).map(async ([k, max]) => {
+          const r = await this.upstream.queue({ cat: k, limit: String(max + (pausedByCat[k] ?? 0)) });
+          byCat[k] = (r.slots ?? []).filter((s) => s.status !== "Paused" && catKey(s.cat) === k).length;
+        })
+      );
       const state = {
         active: Math.max(0, total - pausedSlots.length),
         bytesLeft: Math.max(0, (Number(q.mbleft) || 0) - pausedMb) * 1e6,
         addsLastHour: this.store.addsSince(Date.now() - HOUR),
         freeBytes: this.cfg.minFreeBytes !== null ? this.freeBytes(this.cfg.downloadPath) : null,
+        byCat,
       };
+      if (this.last.ok === false) this.notify.push("upstream-up", "SABnzbd is reachable again");
       const paused = q.paused === true || q.paused === "True";
       this.last = { ok: true, error: null, active: state.active, bytesLeft: state.bytesLeft, paused, at: Date.now() };
       this.measured = { state, paused, at: Date.now() };
       return this.measured;
     } catch (err) {
       this.measured = null;
+      if (this.last.ok !== false) this.notify.push("upstream-down", `SABnzbd cannot be reached: ${err.message}`);
       this.last = { ...this.last, ok: false, error: err.message, at: Date.now() };
       throw err;
     }
@@ -83,10 +119,13 @@ export class Engine {
 
   async #forward(job, nzb) {
     const common = { nzbname: job.name, cat: job.cat, priority: job.priority, pp: job.pp, script: job.script };
-    const res = job.url ? await this.upstream.addUrl({ url: job.url, ...common }) : await this.upstream.addFile({ nzb, name: job.name, ...common });
+    const res = job.kind === "url" ? await this.upstream.addUrl({ url: job.url, ...common }) : await this.upstream.addFile({ nzb, name: job.name, ...common });
     this.store.recordAdd();
     // Keep the cached reading true without asking the client again.
-    if (this.measured) this.measured = { ...this.measured, state: afterSend(this.measured.state, job.size) };
+    if (this.measured) {
+      this.measured = { ...this.measured, state: afterSend(this.measured.state, job.size, job.cat) };
+      this.last = { ...this.last, active: this.measured.state.active, bytesLeft: this.measured.state.bytesLeft }; // the page's numbers too
+    }
     return res;
   }
 
@@ -94,18 +133,34 @@ export class Engine {
    * A new download arrives. meta: {name, cat, priority, pp, script}; payload: {nzb: Buffer} or {url}.
    * Returns the SABnzbd-style answer to give the app.
    */
-  add(meta, payload) {
+  async add(meta, payload) {
+    // An NZB given by URL is fetched first (outside the queue lock: an indexer may be slow), so it gets the same
+    // checks and size as an upload. If the fetch fails, the URL is held and sent as it is, as before.
+    if (payload.url && this.cfg.inspectUrls) {
+      try {
+        const got = await fetchNzb(payload.url, { maxBytes: this.cfg.maxNzbBytes, fetchFn: this.fetchFn });
+        payload = { url: payload.url, nzb: got.nzb };
+        if (meta.nameGuessed && got.fileName) meta = { ...meta, name: got.fileName };
+        this.counters.urlFetched++;
+      } catch (err) {
+        this.counters.urlFetchFailed++;
+        this.store.event(null, "url-fetch", `${meta.name}: could not fetch the NZB (${err.message}); the client gets the URL`);
+      }
+    }
+    const { nameGuessed, ...clean } = meta;
+    meta = clean;
     return this.#serial(async () => {
       // The same release grabbed again while the first copy is still held (an app retrying after a timeout, or two
       // apps): answer with the id already given, so it is sent once.
       const twin = meta.name && meta.name !== "download" ? this.store.heldTwin(meta.name, meta.cat) : null; // "download" = no name given
       if (twin) {
+        this.counters.duplicates++;
         this.store.event(twin.id, "duplicate", `${meta.name}: already held, same id given again`);
         this.log("duplicate", meta.name);
         return { status: true, nzo_ids: [twin.id] };
       }
       const id = newId();
-      const job = { id, kind: payload.url ? "url" : "file", url: payload.url ?? null, size: null, state: "held", ...meta };
+      const job = { id, kind: payload.nzb ? "file" : "url", url: payload.url ?? null, size: null, state: "held", ...meta };
 
       // 1. Look inside the NZB. A bad one never reaches the client; the app is told it "failed", so it blocklists the
       //    release and searches for another (it reads the failure from the history list).
@@ -117,6 +172,8 @@ export class Engine {
           this.store.insert({ ...job, state: "rejected", reason: verdict.reason });
           this.store.event(id, "rejected", `${job.name}: ${verdict.reason}`);
           this.log("rejected", job.name, verdict.reason);
+          this.counters.rejected++;
+          this.notify.push("rejected", `Refused ${job.name}: ${verdict.reason}`);
           return { status: true, nzo_ids: [id] };
         }
       }
@@ -130,10 +187,11 @@ export class Engine {
       else {
         try {
           const { state, paused } = await this.measure({ maxAgeMs: MEASURE_CACHE_MS });
-          const verdict = admit({ limits: this.limits(), state, size: job.size, now: this.now() });
+          const verdict = admit({ limits: this.limits(), state, size: job.size, now: this.now(), cat: job.cat });
           if (paused) reason = "Download client is paused";
           else if (!verdict.ok) reason = verdict.reason;
-          else if (this.store.heldCount() > 0) reason = "Waiting behind older held jobs"; // nobody jumps the queue
+          // Nobody jumps the queue, except past older jobs held only because their own (other) category is full.
+          else if (this.store.inState("held").some((j) => !(j.reason?.startsWith("Category ") && catKey(j.cat) !== catKey(job.cat)))) reason = "Waiting behind older held jobs";
         } catch (err) {
           reason = "Download client unreachable"; // keep it safe here until the client is back
         }
@@ -146,6 +204,7 @@ export class Engine {
       if (!reason) {
         try {
           const res = await this.#forward(job, payload.nzb);
+          this.counters.sent++;
           this.log("sent", job.name);
           return res;
         } catch (err) {
@@ -179,6 +238,7 @@ export class Engine {
       this.store.transition(job.id, "releasing", "released", { upstream_id: upstreamId, released_at: Date.now(), reason: null });
       this.store.dropNzb(job.id);
       this.store.event(job.id, "released", job.name);
+      this.counters.released++;
       this.log("released", job.name);
       return true;
     } catch (err) {
@@ -218,10 +278,13 @@ export class Engine {
             this.store.transition(j.id, "held", "expired", { reason: "Held longer than MAX_HELD_HOURS" });
             this.store.dropNzb(j.id);
             this.store.event(j.id, "expired", j.name);
+            this.counters.expired++;
+            this.notify.push("expired", `Gave up on ${j.name}: held longer than MAX_HELD_HOURS`);
           }
         }
       }
       this.store.prune(now);
+      this.#heldAlert();
       try {
         await this.#recover();
         const held = this.store.inState("held");
@@ -239,7 +302,7 @@ export class Engine {
         }
         const { state, paused } = await this.measure();
         if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
-        const view = held.map((j) => ({ id: j.id, size: j.size, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
+        const view = held.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
         const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });
         const byId = new Map(held.map((j) => [j.id, j]));
         for (const [id, reason] of waiting) setReason(byId.get(id), reason);
@@ -252,6 +315,17 @@ export class Engine {
         this.log("tick-error", err.message);
       }
     });
+  }
+
+  /** One alert when the held count reaches ALERT_HELD, and another only after it has dropped below it. */
+  #heldAlert() {
+    const max = this.cfg.alertHeld;
+    if (!max) return;
+    const n = this.store.heldCount();
+    if (n >= max && !this.heldAlerted) {
+      this.heldAlerted = true;
+      this.notify.push("held-high", `${n} jobs are held (alert at ${max})`);
+    } else if (n < max) this.heldAlerted = false;
   }
 
   // ---- actions from the web page --------------------------------------------------------------------------------

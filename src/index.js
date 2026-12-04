@@ -5,6 +5,7 @@ import { Store } from "./store.js";
 import { Upstream } from "./upstream.js";
 import { Engine } from "./engine.js";
 import { createServer } from "./server.js";
+import { Notifier } from "./notify.js";
 
 const version = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -20,12 +21,14 @@ try {
 
 const store = new Store(cfg.configDir);
 const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey });
-const engine = new Engine({ cfg, store, upstream, log });
-const server = createServer({ cfg, store, engine, upstream, version });
+const notify = new Notifier({ url: cfg.webhookUrl, log });
+const engine = new Engine({ cfg, store, upstream, log, notify });
+const server = createServer({ cfg, store, engine, upstream, version, log });
 
 server.listen(cfg.port, () => {
   log(`Throttlearr ${version} listening on :${cfg.port}, upstream ${cfg.upstreamUrl}`);
-  log(`Limits: maxActive=${cfg.maxActive ?? "none"} maxGB=${cfg.maxActiveBytes ? cfg.maxActiveBytes / 1e9 : "none"} addsPerHour=${cfg.addsPerHour ?? "none"} windows=${cfg.windows.length || "always"}`);
+  if (notify.enabled) log("Alerts go to the webhook in WEBHOOK_URL (collected, sent at most once a minute).");
+  log(`Limits: maxActive=${cfg.maxActive ?? "none"} maxGB=${cfg.maxActiveBytes ? cfg.maxActiveBytes / 1e9 : "none"} addsPerHour=${cfg.addsPerHour ?? "none"} windows=${cfg.windows.length || "always"} categories=${Object.entries(cfg.categoryLimits).map(([k, v]) => `${k}:${v}`).join(",") || "none"}`);
   log("Open the web page to see the API key your apps must use.");
   if (server.ui.password) log(`Web page login: user "${server.ui.user}", password "${server.ui.password}" (generated; set UI_USER and UI_PASSWORD to choose your own)`);
   engine.start();
@@ -35,6 +38,7 @@ server.listen(cfg.port, () => {
 for (const sig of ["SIGTERM", "SIGINT"]) {
   process.on(sig, () => {
     engine.stop();
+    notify.flush().catch(() => {});
     server.close(() => {
       store.close();
       process.exit(0);

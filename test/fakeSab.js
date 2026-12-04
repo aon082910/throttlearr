@@ -25,11 +25,12 @@ export async function startFakeSab({ apiKey = "upkey" } = {}) {
       if (q.nzo_ids) slots = slots.filter((s) => q.nzo_ids.split(",").includes(s.nzo_id));
       if (q.search) slots = slots.filter((s) => s.filename.toLowerCase().includes(q.search.toLowerCase()));
       if (q.status) slots = slots.filter((s) => s.status === q.status);
+      if (q.cat) slots = slots.filter((s) => s.cat === q.cat); // like SABnzbd 5: narrows the slots, not noofslots
       const start = Number(q.start ?? 0), limit = Number(q.limit ?? 0);
       const page = limit > 0 ? slots.slice(start, start + limit) : slots.slice(start);
       const mbleft = state.queue.reduce((t, s) => t + Number(s.mbleft), 0);
       // Like SABnzbd 5: noofslots counts the jobs that match, noofslots_total the whole queue; mb/mbleft are whole-queue.
-      return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(mbleft), mbleft: String(mbleft), noofslots: slots.length, noofslots_total: state.queue.length, slots: page } });
+      return reply({ queue: { status: "Downloading", paused: state.paused, mb: String(mbleft), mbleft: String(mbleft), noofslots: q.cat ? state.queue.length : slots.length, noofslots_total: state.queue.length, slots: page } });
     }
     if (q.mode === "history" && q.name === "delete") { state.history = state.history.filter((s) => !q.value.split(",").includes(s.nzo_id)); return reply({ status: true }); }
     if (q.mode === "history") {

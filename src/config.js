@@ -22,6 +22,36 @@ export function parseSchedule(text) {
   return windows;
 }
 
+/** "tv=10, movies=5" -> {tv: 10, movies: 5}. 0 means no limit for that category. Empty = no category limits. */
+export function parseCategoryLimits(text) {
+  const out = {};
+  for (const part of String(text ?? "").split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^([^=\s*][^=]*?)\s*=\s*(\d+)$/.exec(part);
+    if (!m) throw new Error(`CATEGORY_LIMITS: cannot read "${part}" (example: "tv=10, movies=5")`);
+    if (Number(m[2]) > 0) out[m[1].toLowerCase()] = Number(m[2]);
+  }
+  return out;
+}
+
+/** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
+export const EDITABLE = ["MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
+
+/** The settings the page shows, in the same text form as the environment variables. */
+export function editableValues(cfg) {
+  const n = (v, scale = 1) => String(v === null ? 0 : v / scale);
+  return {
+    MAX_ACTIVE: n(cfg.maxActive),
+    MAX_ACTIVE_GB: n(cfg.maxActiveBytes, 1e9),
+    ADDS_PER_HOUR: n(cfg.addsPerHour),
+    MIN_FREE_GB: n(cfg.minFreeBytes, 1e9),
+    SCHEDULE: cfg.windows.map((w) => `${w.days.map((d) => Object.keys(DAYS)[d]).join(",")} ${w.from}-${w.to}`).join("; "),
+    CATEGORY_LIMITS: Object.entries(cfg.categoryLimits).map(([k, v]) => `${k}=${v}`).join(", "),
+    MAX_HELD_HOURS: String(cfg.maxHeldMs / 3_600_000),
+    MIN_NZB_MB: String(cfg.minPayloadBytes / 1e6),
+    ALERT_HELD: n(cfg.alertHeld),
+  };
+}
+
 export function loadConfig(env = process.env) {
   const num = (key, def) => {
     const raw = env[key];
@@ -37,7 +67,9 @@ export function loadConfig(env = process.env) {
     return n === 0 ? null : n * scale;
   };
   const upstreamUrl = (env.UPSTREAM_URL ?? "").replace(/\/+$/, "");
-  return {
+  const webhookUrl = (env.WEBHOOK_URL ?? "").trim();
+  if (webhookUrl && !/^https?:\/\//i.test(webhookUrl)) throw new Error(`WEBHOOK_URL must start with http:// or https://`);
+  const cfg = {
     port: num("PORT", 8085),
     configDir: env.CONFIG_DIR ?? "/config",
     upstreamUrl,
@@ -51,7 +83,10 @@ export function loadConfig(env = process.env) {
     minFreeBytes: limit("MIN_FREE_GB", 0, 1e9),
     downloadPath: env.DOWNLOAD_PATH ?? "/downloads",
     windows: parseSchedule(env.SCHEDULE),
-    maxHeldMs: num("MAX_HELD_HOURS", 72) * 3_600_000,
+    // 0 (the default) keeps held jobs until they are sent. An expired job is reported as failed, so the app
+    // blocklists a release that was fine; with a long backlog that would throw away good grabs.
+    maxHeldMs: num("MAX_HELD_HOURS", 0) * 3_600_000,
+    categoryLimits: parseCategoryLimits(env.CATEGORY_LIMITS),
     bypassForce: bool("BYPASS_FORCE", true), // a job added with SAB "Force" priority skips the hold
     minPayloadBytes: num("MIN_NZB_MB", 0) * 1e6,
     rejectPassworded: bool("REJECT_PASSWORDED", false),
@@ -60,5 +95,37 @@ export function loadConfig(env = process.env) {
     failOpen: bool("FAIL_OPEN", false),
     tickMs: num("TICK_SECONDS", 30) * 1000,
     maxNzbBytes: num("MAX_NZB_MB", 100) * 1e6,
+    inspectUrls: bool("INSPECT_URLS", true), // fetch an NZB given by URL, so it is checked and sized like an upload
+    webhookUrl,
+    alertHeld: limit("ALERT_HELD", 0),
   };
+  // Kept (not enumerable, never sent anywhere) so saved web-page settings can be laid over the same environment.
+  Object.defineProperty(cfg, "env", { value: env, enumerable: false });
+  return cfg;
+}
+
+const EDIT_FIELDS = ["maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
+
+/**
+ * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,
+ * so the engine sees the change at once. Throws, changing nothing, if a value is invalid.
+ */
+export function applySettings(cfg, overrides) {
+  for (const k of Object.keys(overrides)) if (!EDITABLE.includes(k)) throw new Error(`${k} cannot be changed on the web page`);
+  const next = loadConfig({ ...cfg.env, ...overrides });
+  for (const f of EDIT_FIELDS) cfg[f] = next[f];
+  return cfg;
+}
+
+/** Only the values that differ from the environment are saved, so a later env change still shows through. */
+export function settingsOverrides(cfg, values) {
+  const fromEnv = editableValues(loadConfig(cfg.env));
+  const out = {};
+  for (const k of EDITABLE) {
+    if (values[k] === undefined) continue;
+    const v = String(values[k]).trim();
+    const canon = editableValues(loadConfig({ ...cfg.env, [k]: v }))[k]; // also validates
+    if (canon !== fromEnv[k]) out[k] = v;
+  }
+  return out;
 }

@@ -61,3 +61,24 @@ test("selectReleases fills free slots in order: boost, priority, oldest", () => 
   assert.deepEqual(selected.map((j) => j.id), ["boosted", "high"]);
   assert.deepEqual([...waiting.keys()].sort(), ["new", "old"]);
 });
+
+test("a full category holds only its own jobs; the others still go", () => {
+  const l = limits({ maxActive: 10, categoryLimits: { tv: 1 } });
+  const held = [
+    { id: "a", cat: "tv", size: 1, boost: 0, priority: 0, heldAt: 1 },
+    { id: "b", cat: "TV", size: 1, boost: 0, priority: 0, heldAt: 2 },
+    { id: "c", cat: "movies", size: 1, boost: 0, priority: 0, heldAt: 3 },
+  ];
+  const { selected, waiting } = selectReleases(held, { limits: l, state: state({ byCat: { tv: 0 } }), now: at("2026-11-13T12:00:00") });
+  assert.deepEqual(selected.map((j) => j.id), ["a", "c"]);
+  assert.match(waiting.get("b"), /Category tv has 1 of 1 jobs/);
+  assert.equal(admit({ limits: l, state: state({ byCat: { tv: 1 } }), size: 1, now: at("2026-11-13T12:00:00"), cat: "movies" }).ok, true);
+});
+
+test("category limits are read from text", async () => {
+  const { parseCategoryLimits } = await import("../src/config.js");
+  assert.deepEqual(parseCategoryLimits("TV=10, movies = 5; music=0"), { tv: 10, movies: 5 });
+  assert.deepEqual(parseCategoryLimits(""), {});
+  assert.throws(() => parseCategoryLimits("tv"));
+  assert.throws(() => parseCategoryLimits("*=3"));
+});
