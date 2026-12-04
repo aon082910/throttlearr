@@ -151,15 +151,20 @@ export function applySettings(cfg, overrides) {
   return cfg;
 }
 
-/** Only the values that differ from the environment are saved, so a later env change still shows through. */
-export function settingsOverrides(cfg, values) {
+/**
+ * Only the values that differ from the environment are saved, so a later env change still shows through. A setting
+ * not sent keeps its saved value: a save of one setting must not drop the others (0.3.2: one setting sent on its own
+ * wiped COUNT_MODE, and the gate went back to counting SABnzbd's whole backlog).
+ */
+export function settingsOverrides(cfg, values, current = {}) {
   const fromEnv = editableValues(loadConfig(cfg.env));
-  const out = {};
+  const out = Object.fromEntries(Object.entries(current).filter(([k]) => EDITABLE.includes(k)));
   for (const k of EDITABLE) {
     if (values[k] === undefined) continue;
     const v = String(values[k]).trim();
     const canon = editableValues(loadConfig({ ...cfg.env, [k]: v }))[k]; // also validates
     if (canon !== fromEnv[k]) out[k] = v;
+    else delete out[k];
   }
   return out;
 }

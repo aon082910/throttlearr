@@ -130,6 +130,14 @@ test("limits changed on the web page apply at once, survive a restart, refuse ba
   await g.close();
   g = await boot(fake, { dir });
   assert.equal(g.cfg.maxActive, 7, "kept across a restart");
+  // One setting sent on its own keeps the others (found live: it used to drop COUNT_MODE).
+  const one = await uiPost(g.base, "/_/settings", { values: { COUNT_MODE: "own" } });
+  assert.deepEqual(one.body.settings.saved.sort(), ["CATEGORY_LIMITS", "COUNT_MODE", "MAX_ACTIVE"]);
+  assert.equal(g.cfg.maxActive, 7);
+  // A value sent equal to the environment removes only that override.
+  const back = await uiPost(g.base, "/_/settings", { values: { MAX_ACTIVE: "3" } });
+  assert.deepEqual(back.body.settings.saved.sort(), ["CATEGORY_LIMITS", "COUNT_MODE"]);
+  assert.equal(g.cfg.countMode, "own");
   await uiPost(g.base, "/_/settings", { reset: true });
   assert.equal(g.cfg.maxActive, 3);
   assert.deepEqual(g.cfg.categoryLimits, {});

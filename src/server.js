@@ -193,7 +193,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         }
         if (path === "/_/settings") {
           try {
-            saveSettings(body.reset ? {} : settingsOverrides(cfg, body.values ?? {}));
+            saveSettings(body.reset ? {} : settingsOverrides(cfg, body.values ?? {}, overrides));
           } catch (err) {
             return sendJson(res, { ok: false, error: err.message }, 400);
           }

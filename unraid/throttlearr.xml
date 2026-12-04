@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-04 (0.3.2)
+- Fix: saving one setting on its own (through the API) no longer drops the other saved settings. Before, it could put COUNT_MODE back to "all", and the gate then held everything while SABnzbd had a backlog.
 ### 2026-12-04 (0.3.1)
 - Replacement picks in the app's own order of preference, and the name check accepts a franchise name in front of the title ("Peter Pan Return to Never Land" for Return to Never Land), so the pick is the one the app would take and its own re-search does not grab a second copy.
 ### 2026-12-04 (0.3.0)
