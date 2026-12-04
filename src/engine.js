@@ -82,27 +82,12 @@ export class Engine {
   async measure({ maxAgeMs = 0 } = {}) {
     if (maxAgeMs > 0 && this.measured && Date.now() - this.measured.at < maxAgeMs) return this.measured;
     try {
-      const [q, p] = await Promise.all([this.upstream.queue({ limit: "1" }), this.upstream.queue({ status: "Paused", limit: PAUSED_PAGE })]);
-      const pausedSlots = (p.slots ?? []).filter((s) => s.status === "Paused");
-      const total = Number(q.noofslots_total ?? q.noofslots) || (q.slots ?? []).length;
-      const pausedMb = pausedSlots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0);
-      // Per category: SABnzbd's cat filter narrows the slots but not the counts, so ask for a page just big enough to
-      // see whether the category is full (its limit, plus room for its jobs paused by hand).
-      const pausedByCat = {};
-      for (const s of pausedSlots) pausedByCat[catKey(s.cat)] = (pausedByCat[catKey(s.cat)] ?? 0) + 1;
-      const byCat = {};
-      await Promise.all(
-        Object.entries(this.cfg.categoryLimits ?? {}).map(async ([k, max]) => {
-          const r = await this.upstream.queue({ cat: k, limit: String(max + (pausedByCat[k] ?? 0)) });
-          byCat[k] = (r.slots ?? []).filter((s) => s.status !== "Paused" && catKey(s.cat) === k).length;
-        })
-      );
+      const q = await this.upstream.queue({ limit: "1" }); // totals and the client's pause switch, in a few ms
+      const counted = this.cfg.countMode === "own" ? await this.#countOwn() : await this.#countAll(q);
       const state = {
-        active: Math.max(0, total - pausedSlots.length),
-        bytesLeft: Math.max(0, (Number(q.mbleft) || 0) - pausedMb) * 1e6,
+        ...counted,
         addsLastHour: this.store.addsSince(Date.now() - HOUR),
         freeBytes: this.cfg.minFreeBytes !== null ? this.freeBytes(this.cfg.downloadPath) : null,
-        byCat,
       };
       if (this.last.ok === false) this.notify.push("upstream-up", "SABnzbd is reachable again");
       const paused = q.paused === true || q.paused === "True";
@@ -115,6 +100,47 @@ export class Engine {
       this.last = { ...this.last, ok: false, error: err.message, at: Date.now() };
       throw err;
     }
+  }
+
+  /** COUNT_MODE=all: every job in the client counts, whoever added it. */
+  async #countAll(q) {
+    const p = await this.upstream.queue({ status: "Paused", limit: PAUSED_PAGE });
+    const pausedSlots = (p.slots ?? []).filter((s) => s.status === "Paused");
+    const total = Number(q.noofslots_total ?? q.noofslots) || (q.slots ?? []).length;
+    const pausedMb = pausedSlots.reduce((t, s) => t + (Number(s.mbleft) || 0), 0);
+    // Per category: SABnzbd's cat filter narrows the slots but not the counts, so ask for a page just big enough to
+    // see whether the category is full (its limit, plus room for its jobs paused by hand).
+    const pausedByCat = {};
+    for (const s of pausedSlots) pausedByCat[catKey(s.cat)] = (pausedByCat[catKey(s.cat)] ?? 0) + 1;
+    const byCat = {};
+    await Promise.all(
+      Object.entries(this.cfg.categoryLimits ?? {}).map(async ([k, max]) => {
+        const r = await this.upstream.queue({ cat: k, limit: String(max + (pausedByCat[k] ?? 0)) });
+        byCat[k] = (r.slots ?? []).filter((s) => s.status !== "Paused" && catKey(s.cat) === k).length;
+      })
+    );
+    return { active: Math.max(0, total - pausedSlots.length), bytesLeft: Math.max(0, (Number(q.mbleft) || 0) - pausedMb) * 1e6, byCat };
+  }
+
+  /**
+   * COUNT_MODE=own: only the jobs that went through Throttlearr and are still downloading count. A backlog that was in
+   * the client before (or that someone adds by hand) no longer blocks every new grab. Jobs are looked up by id, 50 at
+   * a time; one that has left the queue (done, failed or deleted) stops counting for good.
+   */
+  async #countOwn() {
+    const rows = this.store.inClient();
+    const present = [];
+    for (let i = 0; i < rows.length; i += 50) {
+      const ids = rows.slice(i, i + 50).map((r) => r.upstream_id);
+      const r = await this.upstream.queue({ nzo_ids: ids.join(","), limit: "50" });
+      const found = new Set();
+      for (const s of r.slots ?? []) if (ids.includes(s.nzo_id)) { found.add(s.nzo_id); present.push(s); }
+      for (const id of ids) if (!found.has(id)) this.store.leftClient(id);
+    }
+    const working = present.filter((s) => s.status !== "Paused");
+    const byCat = {};
+    for (const k of Object.keys(this.cfg.categoryLimits ?? {})) byCat[k] = working.filter((s) => catKey(s.cat) === k).length;
+    return { active: working.length, bytesLeft: working.reduce((t, s) => t + (Number(s.mbleft) || 0), 0) * 1e6, byCat };
   }
 
   async #forward(job, nzb) {
@@ -204,6 +230,9 @@ export class Engine {
       if (!reason) {
         try {
           const res = await this.#forward(job, payload.nzb);
+          const upstreamId = res?.nzo_ids?.[0];
+          // Remembered (under the client's own id, which the app keeps) so COUNT_MODE=own can count it.
+          if (upstreamId) this.store.insertSent({ ...job, id: upstreamId }, upstreamId);
           this.counters.sent++;
           this.log("sent", job.name);
           return res;
@@ -235,7 +264,7 @@ export class Engine {
       }
       const res = await this.#forward(job, nzb);
       const upstreamId = res?.nzo_ids?.[0] ?? null;
-      this.store.transition(job.id, "releasing", "released", { upstream_id: upstreamId, released_at: Date.now(), reason: null });
+      this.store.transition(job.id, "releasing", "released", { upstream_id: upstreamId, released_at: Date.now(), reason: null, in_client: 1 });
       this.store.dropNzb(job.id);
       this.store.event(job.id, "released", job.name);
       this.counters.released++;
@@ -262,7 +291,7 @@ export class Engine {
         found = (h.slots ?? []).find((s) => s.name === j.name && !this.store.byUpstream(s.nzo_id))?.nzo_id;
       }
       if (found) {
-        this.store.transition(j.id, "releasing", "released", { upstream_id: found, released_at: Date.now(), reason: null });
+        this.store.transition(j.id, "releasing", "released", { upstream_id: found, released_at: Date.now(), reason: null, in_client: 1 });
         this.store.dropNzb(j.id);
       } else this.store.transition(j.id, "releasing", "held");
     }

@@ -34,12 +34,13 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
+export const EDITABLE = ["COUNT_MODE", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
   const n = (v, scale = 1) => String(v === null ? 0 : v / scale);
   return {
+    COUNT_MODE: cfg.countMode,
     MAX_ACTIVE: n(cfg.maxActive),
     MAX_ACTIVE_GB: n(cfg.maxActiveBytes, 1e9),
     ADDS_PER_HOUR: n(cfg.addsPerHour),
@@ -60,6 +61,12 @@ export function loadConfig(env = process.env) {
     if (!Number.isFinite(n) || n < 0) throw new Error(`${key} must be a number of 0 or more (got "${raw}")`);
     return n;
   };
+  const oneOf = (key, allowed, def) => {
+    const v = (env[key] ?? "").trim().toLowerCase();
+    if (!v) return def;
+    if (!allowed.includes(v)) throw new Error(`${key} must be one of ${allowed.join(", ")} (got "${env[key]}")`);
+    return v;
+  };
   const bool = (key, def) => (env[key] === undefined || env[key] === "" ? def : /^(1|true|yes|on)$/i.test(env[key]));
   // 0 means "no limit" for every numeric limit.
   const limit = (key, def, scale = 1) => {
@@ -78,6 +85,8 @@ export function loadConfig(env = process.env) {
     uiUser: env.UI_USER ?? "",
     uiPassword: env.UI_PASSWORD ?? "",
     maxActive: limit("MAX_ACTIVE", 3),
+    // all: every job in the client counts toward the limits; own: only jobs that went through Throttlearr.
+    countMode: oneOf("COUNT_MODE", ["all", "own"], "all"),
     maxActiveBytes: limit("MAX_ACTIVE_GB", 0, 1e9),
     addsPerHour: limit("ADDS_PER_HOUR", 0),
     minFreeBytes: limit("MIN_FREE_GB", 0, 1e9),
@@ -104,7 +113,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
+const EDIT_FIELDS = ["countMode", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

@@ -182,7 +182,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     if (j && j.state !== "released") return json(engine.retry(id, nzb));
     const res = await upstream.retry({ value: toUpstream(id), password: q.password, nzb });
     const newId = res?.nzo_id ?? null;
-    if (j && newId && newId !== j.upstream_id) store.update(j.id, { upstream_id: newId });
+    if (j && newId && newId !== j.upstream_id) store.update(j.id, { upstream_id: newId, in_client: 1 });
     return json({ ...res, ...(newId ? { nzo_id: toApp(newId) } : {}) });
   }
 

@@ -35,6 +35,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (ts INTEGER NOT NULL, job_id TEXT, kind TEXT NOT NULL, msg TEXT);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
     `);
+    // 0.1.8: in_client = 1 while a job that went through Throttlearr is still in the client's queue (COUNT_MODE=own).
+    if (!this.db.prepare("PRAGMA table_info(jobs)").all().some((c) => c.name === "in_client")) {
+      this.db.exec("ALTER TABLE jobs ADD COLUMN in_client INTEGER NOT NULL DEFAULT 0");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS jobs_in_client ON jobs(in_client) WHERE in_client = 1");
   }
 
   kvGet(k, def = null) {
@@ -70,6 +75,23 @@ export class Store {
         job.state, job.reason ?? null, now, job.state === "held" ? now : null);
     if (job.nzb) writeFileSync(join(this.heldDir, `${job.id}.nzb`), job.nzb);
   }
+  /** A job the gate sent straight on: kept under the client's id so it can be counted and found again. */
+  insertSent(job, upstreamId, now = Date.now()) {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO jobs(id, kind, name, cat, priority, pp, script, size, url, state, created, released_at, upstream_id, in_client)
+         VALUES(?,?,?,?,?,?,?,?,?,'released',?,?,?,1)`
+      )
+      .run(upstreamId, job.kind, job.name, job.cat ?? null, job.priority ?? 0, job.pp ?? null, job.script ?? null, job.size ?? null, job.url ?? null, now, now, upstreamId);
+  }
+  /** Jobs that went through Throttlearr and were last seen in the client's queue. */
+  inClient() {
+    return this.db.prepare("SELECT id, upstream_id, cat FROM jobs WHERE in_client = 1 AND upstream_id IS NOT NULL").all();
+  }
+  leftClient(upstreamId) {
+    this.db.prepare("UPDATE jobs SET in_client = 0 WHERE upstream_id = ?").run(upstreamId);
+  }
+
   nzb(id) {
     return readFileSync(join(this.heldDir, `${id}.nzb`));
   }

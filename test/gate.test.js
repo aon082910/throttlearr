@@ -137,11 +137,13 @@ test("a job stuck 'releasing' after a crash is matched to the client's queue, no
   const fake = await startFakeSab();
   const g = await boot(fake, { env: { MAX_ACTIVE: "1" } });
   t.after(async () => { await g.close(); await fake.close(); });
-  await grab(g.base, "Already.Sent"); // goes through
+  // The client got the job just before the crash: it is in its queue, but Throttlearr never recorded the answer.
+  fake.state.queue.push({ nzo_id: "SABnzbd_nzo_realX", filename: "Already.Sent", status: "Downloading", cat: "tv", mbleft: "1", mb: "1" });
   g.store.insert({ id: "SABnzbd_nzo_aaaaaaaaaaaaaaaaaaaa", kind: "file", name: "Already.Sent", state: "releasing", size: 1 });
   await g.engine.tick();
   assert.equal(g.store.get("SABnzbd_nzo_aaaaaaaaaaaaaaaaaaaa").state, "released");
-  assert.equal(fake.state.adds.length, 1);
+  assert.equal(g.store.get("SABnzbd_nzo_aaaaaaaaaaaaaaaaaaaa").upstream_id, "SABnzbd_nzo_realX");
+  assert.equal(fake.state.adds.length, 0, "not sent again");
 });
 
 test("fail-open releases everything and stops holding", async (t) => {
@@ -482,4 +484,32 @@ test("a job stuck 'releasing' is found beyond the first page of the queue, and i
   assert.equal(g.store.get("SABnzbd_nzo_bbbbbbbbbbbbbbbbbbbb").upstream_id, "SABnzbd_nzo_deep");
   assert.equal(g.store.get("SABnzbd_nzo_cccccccccccccccccccc").upstream_id, "SABnzbd_nzo_done");
   assert.equal(fake.state.adds.length, 0, "nothing sent twice");
+});
+
+test("COUNT_MODE=own: a backlog already in the client does not block, only jobs sent through Throttlearr count", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { env: { MAX_ACTIVE: "2", COUNT_MODE: "own" } });
+  t.after(async () => { await g.close(); await fake.close(); });
+  for (let i = 0; i < 500; i++) fake.state.queue.push({ nzo_id: `SABnzbd_nzo_old${i}`, filename: `Old.${i}`, status: "Queued", cat: "tv", mbleft: "1", mb: "1" });
+  const a = (await grab(g.base, "New.A")).nzo_ids[0];
+  await grab(g.base, "New.B");
+  const c = (await grab(g.base, "New.C")).nzo_ids[0];
+  assert.match(a, /^SABnzbd_nzo_real/, "sent although 500 old jobs are waiting");
+  assert.equal(g.store.get(c).state, "held", "the third waits: two of ours are in the client");
+  assert.match(g.store.get(c).reason, /2 of 2 jobs/);
+  // One of ours leaves the client (done): it stops counting and the held one goes.
+  fake.state.queue = fake.state.queue.filter((s) => s.nzo_id !== a);
+  await g.engine.tick();
+  assert.equal(g.store.get(c).state, "released");
+  assert.equal(g.store.get(a).in_client, 0);
+  // A job of ours paused by hand in the client does not count either.
+  fake.state.queue.find((s) => s.filename === "New.B").status = "Paused";
+  assert.equal((await g.engine.measure()).state.active, 1);
+});
+
+test("COUNT_MODE can be set on the web page and a wrong value is refused", async () => {
+  const { loadConfig } = await import("../src/config.js");
+  assert.equal(loadConfig({}).countMode, "all");
+  assert.equal(loadConfig({ COUNT_MODE: "OWN" }).countMode, "own");
+  assert.throws(() => loadConfig({ COUNT_MODE: "some" }), /COUNT_MODE must be one of all, own/);
 });
