@@ -14,6 +14,7 @@ services:
       UPSTREAM_URL: "http://sabnzbd:8080"     # your real SABnzbd
       UPSTREAM_API_KEY: "put-sabnzbd-api-key-here"
       MAX_ACTIVE: "3"                          # jobs allowed in SABnzbd at once (0 = no limit)
+      # COUNT_MODE: "own"                      # count only jobs sent through Throttlearr
       # MAX_ACTIVE_GB: "200"                   # total left to download
       # ADDS_PER_HOUR: "60"                    # e.g. TorBox allows 60 NZB adds per hour
       # SCHEDULE: "mon-fri 21:00-07:00; sat,sun 00:00-00:00"

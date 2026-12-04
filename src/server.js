@@ -162,6 +162,12 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       }
       if (path === "/" && req.method === "GET") return send(res, 200, "text/html; charset=utf-8", page);
       if (path === "/_/state") return sendJson(res, state());
+      if (path === "/_/settings/export") {
+        // The limits as a file, to keep or to load into another Throttlearr. No keys or passwords are in it.
+        const body = JSON.stringify({ throttlearr: version, exportedAt: new Date().toISOString(), values: editableValues(cfg), saved: overrides }, null, 2);
+        res.writeHead(200, { "content-type": "application/json", "content-disposition": 'attachment; filename="throttlearr-settings.json"', "cache-control": "no-store" });
+        return res.end(body);
+      }
       if (req.method === "POST" && path.startsWith("/_/")) {
         // CSRF guard: the page sends this header; a cross-site form post cannot.
         if (req.headers["x-requested-with"] !== "throttlearr") return sendJson(res, { error: "forbidden" }, 403);

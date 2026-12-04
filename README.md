@@ -32,6 +32,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 |---|---|---|
 | `UPSTREAM_URL`, `UPSTREAM_API_KEY` | required | Your real SABnzbd |
 | `MAX_ACTIVE` | `3` | Most jobs SABnzbd may hold at once |
+| `COUNT_MODE` | `all` | `own` = count only jobs sent through Throttlearr (use when SABnzbd already has a backlog) |
 | `MAX_ACTIVE_GB` | `0` | Cap on total GB still to download |
 | `ADDS_PER_HOUR` | `0` | Cap on jobs sent per hour |
 | `SCHEDULE` | any time | Allowed hours, e.g. `mon-fri 21:00-07:00` |
@@ -42,7 +43,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `PORT` | `8085` | Web page and API |
 | `PUID` / `PGID` | `99` / `100` | File ownership |
 
-The limits can also be changed on the web page; those changes apply at once, survive restarts and can be reset to the variables. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
+The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
 
 ## Help
 

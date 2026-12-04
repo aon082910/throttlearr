@@ -159,3 +159,21 @@ test("held jobs never expire by default, and old refused jobs are pruned after a
   assert.equal(g.store.get("SABnzbd_nzo_old"), null);
   assert.ok(g.store.get("SABnzbd_nzo_new"));
 });
+
+test("settings export as a file without secrets, and the file loads back", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  await uiPost(g.base, "/_/settings", { values: { MAX_ACTIVE: "9", COUNT_MODE: "own" } });
+  const r = await fetch(g.base + "/_/settings/export", { headers: ui });
+  assert.match(r.headers.get("content-disposition"), /throttlearr-settings\.json/);
+  const text = await r.text();
+  assert.ok(!text.includes(fake.apiKey) && !text.includes("front") && !text.includes('"p"'), "no keys or passwords");
+  const file = JSON.parse(text);
+  assert.equal(file.values.MAX_ACTIVE, "9");
+  await uiPost(g.base, "/_/settings", { reset: true });
+  assert.equal(g.cfg.maxActive, 3);
+  await uiPost(g.base, "/_/settings", { values: file.values });
+  assert.equal(g.cfg.maxActive, 9);
+  assert.equal(g.cfg.countMode, "own");
+});

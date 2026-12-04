@@ -74,7 +74,7 @@
   <div class="card">
     <h2>Limits</h2>
     <form class="set" id="set"></form>
-    <div class="row"><button id="save">Save</button><button id="reset">Use the template values</button><span class="ev" id="setmsg"></span></div>
+    <div class="row"><button id="save">Save</button><button id="reset">Use the template values</button><a href="/_/settings/export"><button type="button">Export</button></a><button id="import">Import</button><input type="file" id="importFile" accept="application/json,.json" hidden><span class="ev" id="setmsg"></span></div>
     <div class="ev" style="margin-top:8px">Changes apply at once and survive restarts. A blue box was changed here and overrides the template (environment) value. 0 means no limit. Now: <span id="limits"></span></div>
   </div>
 
@@ -121,6 +121,12 @@ async function saveSettings(body) {
 }
 $("set").onsubmit = (e) => e.preventDefault();
 $("save").onclick = () => saveSettings({ values: Object.fromEntries([...$("set").querySelectorAll("input")].map((i) => [i.name, i.value])) });
+$("import").onclick = () => $("importFile").click();
+$("importFile").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { const j = JSON.parse(await f.text()); if (!j.values) throw new Error("not a Throttlearr settings file"); editing = false; await saveSettings({ values: j.values }); }
+  catch (err) { $("setmsg").textContent = "Import failed: " + err.message; $("setmsg").className = "ev bad"; }
+};
 $("reset").onclick = () => confirm("Drop the values changed here and use the template values?") && saveSettings({ reset: true });
 
 function stat(label, value, cls) { const d = el("div", undefined, "stat"); d.append(el("b", value, cls), el("span", label)); return d; }
