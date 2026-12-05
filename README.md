@@ -48,6 +48,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `TORRENT_MAX_ACTIVE` | `0` | Torrents still downloading in the torrent client before new ones are held (as queued, in order). `0` holds nothing. A debrid plan caps active torrents: set this at or under that cap |
 | `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
+| `DROP_SUPERSEDED` | `on` | `on`: when the app grabs the same movie or episode again while an older grab of it is still held here (the app picked a better release), the older one is dropped. Needs the app set (name check lookup) |
 | `NAME_CHECK` | `warn` | `warn` marks a held grab whose name does not match the movie Radarr grabbed it for (or fails the language check); `reject` refuses it (Radarr blocklists it and searches again); `off` |
 | `PORT` | `8085` | Web page and API |
 | `PUID` / `PGID` | `99` / `100` | File ownership |

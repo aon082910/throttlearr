@@ -52,6 +52,8 @@ export class Store {
     for (const [c, t] of [["refused", "TEXT"], ["replace", "TEXT"], ["replace_key", "TEXT"], ["replace_tries", "INTEGER NOT NULL DEFAULT 0"], ["replace_with", "TEXT"]]) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${c} ${t}`);
     }
+    // 0.7.1: what a job was grabbed for ("radarr:movie:12"), from the name check lookup, to find a newer grab of it.
+    if (!cols.includes("target_key")) this.db.exec("ALTER TABLE jobs ADD COLUMN target_key TEXT");
     // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
     // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.
     this.db.exec(`

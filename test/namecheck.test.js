@@ -269,3 +269,35 @@ test("0.7.0: MULTi and DL carry the original language; WEB-DL is not a dual lang
   // English only as subtitles still does not count, also on a WEB-DL.
   assert.match(judgeRelease("El.Becario.2015.Spanish.English.Subs.WEB-DL.1080p", { title: "El Becario", year: 2015, lang: "English", langs: ["Spanish", "English"] }).reason, /Spanish, no English/);
 });
+
+test("0.7.1: a held grab is dropped when the app grabs the same movie again (newest kept); off keeps both", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake);
+  t.after(async () => { await g.close(); await fake.close(); });
+  g.engine.setFlag("paused", true);
+  const ids = new Map();
+  const fn = async (url) => {
+    const id = new URL(url).searchParams.get("downloadId");
+    const m = ids.get(id);
+    return { ok: true, status: 200, json: async () => ({ records: m ? [{ eventType: "grabbed", downloadId: id, movieId: m.id, movie: { title: m.title, year: m.year } }] : [] }) };
+  };
+  g.engine.fetchFn = fn;
+  const old = await g.add("Heat.1995.720p.BluRay.x264-OLD");
+  await new Promise((r) => setTimeout(r, 5));
+  const neu = await g.add("Heat.1995.1080p.BluRay.x264-NEW");
+  const other = await g.add("Gibby.2016.1080p.WEB-DL-NINJA");
+  ids.set(old, { id: 7, title: "Heat", year: 1995 }).set(neu, { id: 7, title: "Heat", year: 1995 }).set(other, { id: 8, title: "Gibby", year: 2016 });
+  await g.engine.tick();
+  assert.equal(g.store.get(old).state, "removed");
+  assert.match(g.store.get(old).reason, /Superseded: radarr grabbed Heat\.1995\.1080p/);
+  assert.equal(g.store.get(neu).state, "held");
+  assert.equal(g.store.get(other).state, "held");
+
+  g.cfg.dropSuperseded = false;
+  const a = await g.add("Fargo.1996.720p-A");
+  const b = await g.add("Fargo.1996.1080p-B");
+  ids.set(a, { id: 9, title: "Fargo", year: 1996 }).set(b, { id: 9, title: "Fargo", year: 1996 });
+  await g.engine.tick();
+  assert.equal(g.store.get(a).state, "held");
+  assert.equal(g.store.get(b).state, "held");
+});

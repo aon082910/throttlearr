@@ -467,6 +467,7 @@ export class Engine {
         this.store.update(j.id, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
         continue;
       }
+      if (this.#dropSuperseded(j, found)) continue;
       const target = targetFromRecord(grab);
       const verdict = judgeRelease(j.name, target, { language: cfg.languageCheck });
       if (!verdict) {
@@ -484,6 +485,30 @@ export class Engine {
         this.notify.push("name-check", `Name check: ${j.name}: ${verdict.reason}`);
       }
     }
+  }
+
+  /**
+   * The app grabbed the same movie or episode again while an older grab of it is still held here: it picked a better
+   * release (an app grabs again only to upgrade), so only the newest is kept. Returns true when j itself was dropped.
+   */
+  #dropSuperseded(j, found) {
+    const what = searchFor(found.records);
+    if (!what) return false;
+    const key = `${found.app.name}:${what.key}`;
+    this.store.update(j.id, { target_key: key });
+    if (!this.cfg.dropSuperseded) return false;
+    const same = this.store.inState("held").filter((o) => o.target_key === key && o.replace !== "pending" && !o.refused);
+    if (same.length < 2) return false;
+    const newest = same.reduce((a, b) => (b.created > a.created ? b : a));
+    let self = false;
+    for (const o of same) {
+      if (o === newest || !this.store.transition(o.id, "held", "removed", { reason: `Superseded: ${found.app.name} grabbed ${newest.name}` })) continue;
+      this.store.dropNzb(o.id);
+      this.store.event(o.id, "superseded", `${o.name}: ${found.app.name} grabbed ${newest.name} instead`);
+      this.log("superseded", o.name, "by", newest.name);
+      if (o.id === j.id) self = true;
+    }
+    return self;
   }
 
   async tick() {

@@ -247,6 +247,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Description="on = with the name check on (warn or reject), a held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name. GERMAN.DL (German + English) passes; GERMAN or ITA alone does not. off = language not checked."
           Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
 
+  <Config Name="Drop superseded grabs" Target="DROP_SUPERSEDED" Default="on" Mode=""
+          Description="on: when the app grabs the same movie or episode again while an older grab of it is still held here (the app picked a better release), the older one is dropped. Needs the app set (name check lookup)"
+          Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
+
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."
           Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
