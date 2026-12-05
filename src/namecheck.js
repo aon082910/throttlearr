@@ -147,9 +147,15 @@ export function targetFromRecord(rec) {
 // "English" that is only the subtitles: the apps read "Spanish.English.Subs" as English audio.
 const ENGLISH_WORD = /^(?:english|eng|en)$/i;
 const SUB_WORD = /^(?:subs?|subbed|subtitles?|subtitled)$/i;
+const words = (release) => String(release ?? "").split(/[.\s_()[\]-]+/).filter(Boolean);
+/** A dual or multi language release (DL, DUAL, MULTi): the original audio is in it too. "WEB-DL" is not one. */
+export function multiLang(release) {
+  const w = words(release);
+  return w.some((x, i) => /^(?:dual|multi)$/i.test(x) || (/^dl$/i.test(x) && !/^web$/i.test(w[i - 1] ?? "")));
+}
 function englishOnlySubs(release) {
-  const w = String(release ?? "").split(/[.\s_()[\]-]+/).filter(Boolean);
-  if (w.some((x) => /^(?:dl|dual|multi)$/i.test(x))) return false; // dual or multi language: English audio is there
+  const w = words(release);
+  if (multiLang(release)) return false; // dual or multi language: English audio is there
   const at = w.map((x, i) => (ENGLISH_WORD.test(x) ? i : -1)).filter((i) => i >= 0);
   return at.length > 0 && at.every((i) => SUB_WORD.test(w[i + 1] ?? ""));
 }
@@ -162,6 +168,8 @@ export function judgeRelease(release, target, { language = true } = {}) {
     if (v) return v;
   }
   if (!language) return null;
-  const langs = englishOnlySubs(release) ? (target.langs ?? []).filter((n) => n !== "English") : target.langs;
+  let langs = englishOnlySubs(release) ? (target.langs ?? []).filter((n) => n !== "English") : target.langs;
+  // "MULTi.VF2" or "German.DL": the apps read only the dub, but the original audio is there too (0.7.0).
+  if (multiLang(release) && target.lang && langs?.length) langs = [...langs, target.lang];
   return langVerdict(langs, target.lang);
 }

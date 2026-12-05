@@ -106,8 +106,23 @@ export async function torrentQueue(app, { fetchFn = fetch } = {}) {
  * Remove queue items as failed: the app blocklists the release, has its download client delete it, and (with its
  * "redownload failed" setting) searches again. The way to refuse a torrent: qBittorrent has no failed state.
  */
-export function removeFromQueue(app, ids, { fetchFn = fetch } = {}) {
-  return call(app, "/queue/bulk?removeFromClient=true&blocklist=true&skipRedownload=false", { fetchFn, method: "DELETE", body: { ids } });
+export function removeFromQueue(app, ids, { fetchFn = fetch, blocklist = true, skipRedownload = false } = {}) {
+  return call(app, `/queue/bulk?removeFromClient=true&blocklist=${blocklist}&skipRedownload=${skipRedownload}`, { fetchFn, method: "DELETE", body: { ids } });
+}
+
+const INCLUDE = { radarr: "&includeMovie=true", lidarr: "&includeArtist=true&includeAlbum=true" };
+
+/** The app's whole queue for one protocol, every page, with what each item was grabbed for. */
+export async function appQueue(app, { protocol = "usenet", fetchFn = fetch, pageSize = 1000 } = {}) {
+  const out = [];
+  for (let page = 1; page < 100; page++) {
+    const inc = INCLUDE[app.name] ?? "&includeSeries=true&includeEpisode=true";
+    const body = await call(app, `/queue?page=${page}&pageSize=${pageSize}&protocol=${protocol}${inc}`, { fetchFn, timeoutMs: 60_000 });
+    const recs = body?.records ?? body ?? [];
+    out.push(...recs);
+    if (recs.length < pageSize || out.length >= (body?.totalRecords ?? 0)) break;
+  }
+  return out;
 }
 
 /** Tell the app to grab a release from its last search; it sends it to its download client (Throttlearr). */

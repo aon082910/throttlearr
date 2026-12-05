@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.7.0)
+- New: SABnzbd backlog scan on the web page. Finds jobs no app tracks, jobs the language or name check refuses, duplicates of the same movie or episode, and items the app already has. Nothing is removed until you press a kind's Remove button.
+- Language check: a MULTi or DL release counts as having the original language too (French "MULTi.VF2" of an English film passes). "WEB-DL" no longer counts as a dual language tag.
 ### 2026-12-05 (0.6.1)
 - Web page: with the torrent client set, a Torrents card lists held torrents in line (why each waits, and its name check) and the torrents refused by the checks.
 ### 2026-12-05 (0.6.0)

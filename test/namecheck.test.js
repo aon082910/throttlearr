@@ -257,3 +257,15 @@ test("reject mode holds a grab even with a free slot until it is checked, then r
   assert.equal(g.store.get(bare).name_check, null, "a record without its movie is a try, not ok");
   assert.equal(g.store.get(bare).name_tries, 1);
 });
+
+test("0.7.0: MULTi and DL carry the original language; WEB-DL is not a dual language tag", async () => {
+  const { judgeRelease, multiLang } = await import("../src/namecheck.js");
+  assert.equal(multiLang("Film.2020.1080p.WEB-DL.x264"), false);
+  assert.equal(multiLang("Film.2020.German.DL.1080p"), true);
+  assert.equal(multiLang("Film.2020.MULTi.VFF.1080p"), true);
+  const fr = { title: "An Innocent Man", year: 1989, lang: "English", langs: ["French"] };
+  assert.equal(judgeRelease("An.Innocent.Man.1989.MULTi.VF2.1080p.BluRay", fr), null);
+  assert.match(judgeRelease("An.Innocent.Man.1989.VF2.1080p.BluRay", fr).reason, /French, no English/);
+  // English only as subtitles still does not count, also on a WEB-DL.
+  assert.match(judgeRelease("El.Becario.2015.Spanish.English.Subs.WEB-DL.1080p", { title: "El Becario", year: 2015, lang: "English", langs: ["Spanish", "English"] }).reason, /Spanish, no English/);
+});

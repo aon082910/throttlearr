@@ -75,6 +75,14 @@
   </div>
 
   <div class="card">
+    <h2>SABnzbd backlog</h2>
+    <div class="ev">Looks over every job in SABnzbd (most did not come through Throttlearr) for ones not worth downloading. The scan changes nothing; each kind is removed only when you press its button. <a href="/_/backlog.json">Full result (JSON)</a></div>
+    <div class="row" style="margin:8px 0"><button id="b-scan">Scan now</button> <span class="ev" id="blInfo"></span></div>
+    <div id="blKinds"></div>
+    <div id="blList"></div>
+  </div>
+
+  <div class="card">
     <h2>Refused by the checks</h2>
     <div id="rejected"></div>
   </div>
@@ -170,8 +178,35 @@ function render(s) {
   if (!s.rejected.length) rej.replaceChildren(el("div", "Nothing refused.", "empty"));
   else { const t = el("table"); for (const j of s.rejected) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.reason || "")); t.append(r); } rej.replaceChildren(t); }
   renderTorrents(s.torrents);
+  renderBacklog(s.backlog);
   $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
 }
+const BL = { orphan: ["No app tracks it", "Deleted in SABnzbd: no app would import it."], language: ["No English or original language", "Removed through the app and blocklisted. No new search is started."], badName: ["Name is for another title or year", "Look first: a title in another language with the right year can be the same film. Removed through the app and blocklisted."], duplicate: ["Same movie or episode as another job", "Removed through the app (not blocklisted); the job furthest along is kept."], haveFile: ["App already has a file", "May be an upgrade the app wants. Removed through the app (not blocklisted)."] };
+let blShow = null;
+function renderBacklog(b) {
+  if (!b) return;
+  $("b-scan").disabled = b.running;
+  $("blInfo").textContent = b.running ? "Scanning..." : b.removing ? "Removing " + b.removing + "..." : b.at ? "Last scan " + new Date(b.at).toLocaleString() + ": " + b.total + " jobs, " + fmtGB(b.totalBytes) + " (" + Math.round(b.ms / 1000) + " s)" + (b.error ? ". Error: " + b.error : "") : "Not scanned yet.";
+  if (!b.counts) { $("blKinds").replaceChildren(); $("blList").replaceChildren(); return; }
+  const tb = el("table");
+  for (const [k, [label, how]] of Object.entries(BL)) {
+    const r = el("tr");
+    const show = el("button", blShow === k ? "Hide" : "Show"); show.onclick = () => { blShow = blShow === k ? null : k; renderBacklog(b); };
+    const rm = el("button", "Remove all"); rm.disabled = !b.counts[k] || b.removing;
+    rm.onclick = () => confirm("Remove " + b.counts[k] + " jobs (" + fmtGB(b.bytes[k]) + "): " + label + "? " + how) && post("/_/backlog/remove", { kind: k });
+    r.append(el("td", label, "n"), el("td", String(b.counts[k] ?? 0)), el("td", fmtGB(b.bytes[k] ?? 0)), el("td", b.removed?.[k] ? b.removed[k] + " removed" : ""), el("td"));
+    r.lastChild.append(show, rm);
+    tb.append(r);
+  }
+  $("blKinds").replaceChildren(tb);
+  const list = blShow && b.jobs[blShow];
+  if (!list || !list.length) { $("blList").replaceChildren(); return; }
+  const lt = el("table");
+  for (const j of list) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.cat || ""), el("td", fmtGB(j.bytes)), el("td", j.reason || "")); lt.append(r); }
+  $("blList").replaceChildren(el("div", "First " + list.length + " of " + b.counts[blShow] + ":", "ev"), lt);
+}
+$("b-scan").onclick = () => post("/_/backlog/scan");
+
 function renderTorrents(t) {
   $("tcard").hidden = !t;
   if (!t) return;

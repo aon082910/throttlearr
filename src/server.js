@@ -8,6 +8,8 @@ import { createQbitHandler, QbitUpstream } from "./qbit.js";
 import { TorrentGate } from "./torrentgate.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
 import { releaseOrder } from "./rules.js";
+import { Backlog } from "./backlog.js";
+import { appsFromConfig } from "./apps.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
 
@@ -68,6 +70,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   // engine.fetchFn is used so tests can stand in for the torrent client the same way they do for the apps.
   const qbUp = cfg.torrentUrl ? new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
   const torrentGate = qbUp ? new TorrentGate({ cfg, store, upstream: qbUp, log, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
+  const backlog = new Backlog({ cfg, store, upstream, apps: () => appsFromConfig(cfg), fetchFn: (...a) => engine.fetchFn(...a), log });
   const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 
   const send = (res, status, type, body) => {
@@ -109,6 +112,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
             refused: store.refusedTorrents(20).map((t) => ({ name: t.name, reason: t.reason, at: t.released_at })),
           }
         : null,
+      backlog: backlog.summary(),
       events: store.recentEvents(40),
       serverTime: Date.now(),
     };
@@ -194,6 +198,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       }
       if (path === "/" && req.method === "GET") return send(res, 200, "text/html; charset=utf-8", page);
       if (path === "/_/state") return sendJson(res, state());
+      if (path === "/_/backlog.json") return sendJson(res, backlog.last() ?? {});
       if (path === "/_/settings/export") {
         // The limits as a file, to keep or to load into another Throttlearr. No keys or passwords are in it.
         const body = JSON.stringify({ throttlearr: version, exportedAt: new Date().toISOString(), values: editableValues(cfg), saved: overrides }, null, 2);
@@ -230,6 +235,17 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
           store.event(null, "settings", body.reset ? "settings reset to the environment" : `settings saved: ${Object.keys(overrides).join(", ") || "same as the environment"}`);
           return sendJson(res, { ok: true, settings: { values: editableValues(cfg), saved: Object.keys(overrides) } });
         }
+        if (path === "/_/backlog/scan") {
+          backlog.scan();
+          return sendJson(res, { ok: true });
+        }
+        if (path === "/_/backlog/remove") {
+          try {
+            return sendJson(res, { ok: true, ...(await backlog.remove(String(body.kind))) });
+          } catch (err) {
+            return sendJson(res, { ok: false, error: err.message }, 400);
+          }
+        }
         if (path === "/_/switch") {
           engine.setFlag(body.name, !!body.value);
           return sendJson(res, { ok: true });
@@ -241,6 +257,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     }
   });
   server.torrentGate = torrentGate;
+  server.backlog = backlog;
   server.on("close", () => torrentGate?.stop());
   server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
   return server;

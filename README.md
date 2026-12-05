@@ -58,6 +58,21 @@ When a grab is refused (NZB checks or name check) and the app that grabbed it is
 
 The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
 
+## SABnzbd backlog scan
+
+The web page's **SABnzbd backlog** card looks over every job in SABnzbd, also the ones that never went through
+Throttlearr, and sorts out the ones not worth downloading:
+
+- **No app tracks it**: no app has it in its queue, so nothing would import it (only in categories an app tracks).
+- **No English or original language**: the language check refuses it.
+- **Name is for another title or year**: the name check refuses it. Look first: a title in another language can be the same film.
+- **Same movie or episode as another job**: the job furthest along is kept.
+- **App already has a file**: may be an upgrade the app wants.
+
+The scan changes nothing. Each kind is removed only when you press its button: through the app (so it forgets it
+too; bad names and languages are blocklisted) or, for untracked jobs, in SABnzbd. No new search is started.
+The full result is at `/_/backlog.json`.
+
 ## Help
 
 [Open an issue](https://github.com/aon082910/throttlearr/issues). MIT licensed.
