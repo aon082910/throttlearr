@@ -74,7 +74,7 @@ export class FailoverUpstream {
       addFile: (a) => self.add("addFile", a),
       addUrl: (a) => self.add("addUrl", a),
       retry: (a) => self.retry(a),
-      call: (p) => self.call(p),
+      call: (p, o) => self.call(p, o),
       raw: (p) => self.raw(p),
     };
   }
@@ -154,16 +154,16 @@ export class FailoverUpstream {
     return this.#primary((c) => c.retry(args));
   }
 
-  async call(params) {
+  async call(params, opts) {
     if (params.value === "all") {
-      const r = await this.#primary((c) => c.call(params));
-      await this.#backupOrEmpty((c) => c.call(params), null);
+      const r = await this.#primary((c) => c.call(params, opts));
+      await this.#backupOrEmpty((c) => c.call(params, opts), null);
       return r;
     }
     const { first, second } = this.#split(params.value);
     let r = { status: true };
-    if (first.length) r = await this.#primary((c) => c.call({ ...params, value: first.join(",") }));
-    if (second.length) await this.backup.call({ ...params, value: second.join(",") });
+    if (first.length) r = await this.#primary((c) => c.call({ ...params, value: first.join(",") }, opts));
+    if (second.length) await this.backup.call({ ...params, value: second.join(",") }, opts);
     return r;
   }
 

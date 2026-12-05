@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.14.2)
+- With a failover client the long SABnzbd delete timeout is passed on too (latent: failover is off).
 ### 2026-12-05 (0.14.1)
 - Backlog Remove finishes for bad names and already-have-file jobs: the app now only forgets (and blocklists) the item, and Throttlearr deletes it in SABnzbd itself with a long timeout. Queue ids are read again before removing, and an id the app no longer knows is skipped. Deletes the apps send through Throttlearr wait up to 90 s for SABnzbd.
 ### 2026-12-05 (0.14.0)
