@@ -25,8 +25,9 @@ export class Upstream {
     return body;
   }
 
-  async call(params) {
-    return this.#json(await fetch(this.#endpoint(params), { signal: AbortSignal.timeout(this.timeoutMs) }));
+  /** timeoutMs: a delete in a queue of thousands of jobs takes SABnzbd far longer than a status call. */
+  async call(params, { timeoutMs = this.timeoutMs } = {}) {
+    return this.#json(await fetch(this.#endpoint(params), { signal: AbortSignal.timeout(timeoutMs) }));
   }
 
   /** Forward a request unchanged (apart from the API key) and hand back status, type and body. */

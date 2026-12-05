@@ -61,7 +61,8 @@ test("Backlog: scan pages SABnzbd and the app; remove deletes orphans in SABnzbd
   assert.deepEqual(sab.state.queue.map((x) => x.nzo_id), ["n1", "n4"], "orphan deleted in SABnzbd");
   await bl.remove("language");
   const del = calls.find((c) => c.method === "DELETE");
-  assert.ok(del.search.includes("blocklist=true") && del.search.includes("skipRedownload=true"));
+  assert.ok(del.search.includes("blocklist=true") && del.search.includes("skipRedownload=true") && del.search.includes("removeFromClient=false"));
+  assert.deepEqual(sab.state.queue.map((x) => x.nzo_id), ["n1"], "Throttlearr deleted it in SABnzbd itself");
   assert.deepEqual(JSON.parse(del.body).ids, [14]);
   assert.deepEqual(bl.summary().removed, { orphan: 1, language: 1 });
   assert.equal(bl.summary().counts.language, 0);
@@ -75,26 +76,53 @@ test("judgeBacklog: Throttlearr's own jobs are found by its id; a category no ap
   assert.deepEqual(r.counts, { orphan: 0, language: 0, badName: 0, missing: 0, duplicate: 0, haveFile: 0 });
 });
 
-test("Backlog remove: small batches; a batch that fails stops the run and only confirmed jobs count", async () => {
+test("Backlog remove: small batches; fresh app ids; a batch that fails stops the run and only confirmed jobs count", async (t) => {
+  const sab = await startFakeSab();
   const store = new Store(mkdtempSync(join(tmpdir(), "thr-bl2-")));
-  const m = movie(1, "Heat", 1995, { movieFileId: 9 });
+  t.after(async () => { store.close(); await sab.close(); });
+  for (let i = 0; i < 60; i++) sab.state.queue.push({ ...slot(`n${i}`, `Heat.1995.${i}`), status: "Queued", mbleft: "1000" });
+  // The scan saw queue ids 0..59; the app has renumbered them since (1000+).
   const jobs = Array.from({ length: 60 }, (_, i) => ({ nzo: `n${i}`, name: `Heat.1995.${i}`, bytes: 1, app: "radarr", queueIds: [i] }));
   store.kvSet("backlogScan", JSON.stringify({ at: Date.now(), total: 60, counts: { orphan: 0, language: 0, badName: 0, missing: 0, duplicate: 0, haveFile: 60 }, bytes: {}, jobs: { orphan: [], language: [], badName: [], missing: [], duplicate: [], haveFile: jobs } }));
-  let n = 0;
-  const fetchFn = async (url, opts) => {
-    n++;
-    if (n === 2) return { ok: false, status: 500, json: async () => null };
-    assert.equal(JSON.parse(opts.body).ids.length, 25);
+  let deletes = 0;
+  const fetchFn = async (url, opts = {}) => {
+    if ((opts.method ?? "GET") === "GET") return { ok: true, status: 200, json: async () => ({ totalRecords: 60, records: jobs.map((j, i) => ({ id: 1000 + i, downloadId: j.nzo.toUpperCase() })) }) };
+    deletes++;
+    if (deletes === 2) return { ok: false, status: 500, json: async () => null };
+    const ids = JSON.parse(opts.body).ids;
+    assert.equal(ids.length, 25);
+    assert.ok(ids.every((id) => id >= 1000), "fresh ids");
+    assert.ok(url.includes("removeFromClient=false"));
     return { ok: true, status: 200, json: async () => null };
   };
-  const bl = new Backlog({ cfg: {}, store, upstream: null, apps: () => [radarr], fetchFn });
+  const bl = new Backlog({ cfg: {}, store, upstream: new Upstream({ url: sab.url, apiKey: sab.apiKey }), apps: () => [radarr], fetchFn });
   await assert.rejects(bl.remove("haveFile"), /500/);
   const s = bl.summary();
   assert.equal(s.removed.haveFile, 25);
   assert.equal(s.counts.haveFile, 35);
+  assert.equal(sab.state.queue.length, 35, "the confirmed batch is gone from SABnzbd");
   assert.match(store.recentEvents(1)[0].msg, /Removed 25 of 60 haveFile jobs.*stopped/);
-  void m;
-  store.close();
+});
+
+test("Backlog remove: an id the app no longer knows (404) is skipped, the rest still go", async (t) => {
+  const sab = await startFakeSab();
+  const store = new Store(mkdtempSync(join(tmpdir(), "thr-bl3-")));
+  t.after(async () => { store.close(); await sab.close(); });
+  for (const n of ["a", "b"]) sab.state.queue.push({ ...slot(n, `X.${n}`), status: "Queued", mbleft: "1000" });
+  const jobs = ["a", "b"].map((n) => ({ nzo: n, name: `X.${n}`, bytes: 1, app: "radarr", queueIds: [] }));
+  store.kvSet("backlogScan", JSON.stringify({ at: Date.now(), total: 2, counts: { orphan: 0, language: 0, badName: 2, missing: 0, duplicate: 0, haveFile: 0 }, bytes: {}, jobs: { orphan: [], language: [], badName: jobs, missing: [], duplicate: [], haveFile: [] } }));
+  const singles = [];
+  const fetchFn = async (url, opts = {}) => {
+    if ((opts.method ?? "GET") === "GET") return { ok: true, status: 200, json: async () => ({ totalRecords: 2, records: [{ id: 1, downloadId: "A" }, { id: 2, downloadId: "B" }] }) };
+    const ids = JSON.parse(opts.body).ids;
+    if (ids.length > 1 || ids[0] === 1) return { ok: false, status: 404, json: async () => null };
+    singles.push(ids[0]);
+    return { ok: true, status: 200, json: async () => null };
+  };
+  const bl = new Backlog({ cfg: {}, store, upstream: new Upstream({ url: sab.url, apiKey: sab.apiKey }), apps: () => [radarr], fetchFn });
+  assert.deepEqual(await bl.remove("badName"), { done: 2 });
+  assert.deepEqual(singles, [2]);
+  assert.equal(sab.state.queue.length, 0);
 });
 
 test("judgeBacklog: a started job that lost 10% or more to missing articles is its own kind", () => {

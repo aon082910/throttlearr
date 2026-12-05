@@ -10,6 +10,8 @@ const mb = (b) => ((b ?? 0) / 1e6).toFixed(2);
 const human = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(1)} MB`);
 const PASS_MODES = new Set(["version", "get_cats", "get_config", "fullstatus", "qstatus", "auth", "server_stats", "get_scripts"]);
 const json = (obj, status = 200) => ({ status, type: "application/json", body: Buffer.from(JSON.stringify(obj)) });
+// A delete in a queue of thousands of jobs can take SABnzbd a minute; the apps wait about 100 s for an answer.
+const DELETE_TIMEOUT_MS = 90_000;
 
 export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
   /** held-id -> real id (only for released jobs); anything else is already a real id or a local one */
@@ -144,10 +146,10 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     if (q.name === "delete") {
       if (q.value === "all") {
         for (const j of store.inState("held")) engine.remove(j.id);
-        return json(await upstream.call({ mode: "queue", name: "delete", value: "all", del_files: q.del_files ?? "1" }));
+        return json(await upstream.call({ mode: "queue", name: "delete", value: "all", del_files: q.del_files ?? "1" }, { timeoutMs: DELETE_TIMEOUT_MS }));
       }
       mine.forEach((id) => engine.remove(id));
-      if (theirs.length) await upstream.call({ mode: "queue", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "1" });
+      if (theirs.length) await upstream.call({ mode: "queue", name: "delete", value: theirs.join(","), del_files: q.del_files ?? "1" }, { timeoutMs: DELETE_TIMEOUT_MS });
       forgetReleased(ids);
       return json({ status: true, nzo_ids: ids });
     }

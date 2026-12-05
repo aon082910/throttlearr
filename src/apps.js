@@ -108,8 +108,8 @@ export async function torrentQueue(app, { fetchFn = fetch } = {}) {
  * Remove queue items as failed: the app blocklists the release, has its download client delete it, and (with its
  * "redownload failed" setting) searches again. The way to refuse a torrent: qBittorrent has no failed state.
  */
-export function removeFromQueue(app, ids, { fetchFn = fetch, blocklist = true, skipRedownload = false, timeoutMs = REMOVE_TIMEOUT_MS } = {}) {
-  return call(app, `/queue/bulk?removeFromClient=true&blocklist=${blocklist}&skipRedownload=${skipRedownload}`, { fetchFn, method: "DELETE", body: { ids }, timeoutMs });
+export function removeFromQueue(app, ids, { fetchFn = fetch, blocklist = true, skipRedownload = false, removeFromClient = true, timeoutMs = REMOVE_TIMEOUT_MS } = {}) {
+  return call(app, `/queue/bulk?removeFromClient=${removeFromClient}&blocklist=${blocklist}&skipRedownload=${skipRedownload}`, { fetchFn, method: "DELETE", body: { ids }, timeoutMs });
 }
 
 const INCLUDE = { radarr: "&includeMovie=true", lidarr: "&includeArtist=true&includeAlbum=true" };

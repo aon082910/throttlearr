@@ -19,6 +19,7 @@ const MISSING_SHARE = 0.1;
 const LIST_MAX = 3000; // jobs kept per kind in the saved result
 const STALE_MS = 2 * 3_600_000; // a scan older than this must be run again before removing
 const REMOVE_BATCH = 25; // jobs per app call when removing
+const SAB_DELETE_TIMEOUT_MS = 300_000; // one delete call in a queue of thousands of jobs
 // BACKLOG_AUTO=safe: the kinds removed every night, and when (server local time). Bad names and already-have-file
 // jobs need a person to look first.
 export const AUTO_KINDS = ["language", "missing", "duplicate"];
@@ -201,21 +202,41 @@ export class Backlog {
       if (kind === "orphan") {
         for (let i = 0; i < list.length; i += 100) {
           const part = list.slice(i, i + 100);
-          await this.upstream.call({ mode: "queue", name: "delete", value: part.map((j) => j.nzo).join(","), del_files: "1" });
+          await this.upstream.call({ mode: "queue", name: "delete", value: part.map((j) => j.nzo).join(","), del_files: "1" }, { timeoutMs: SAB_DELETE_TIMEOUT_MS });
           for (const j of part) gone.add(j.nzo);
         }
       } else {
-        // Small batches: the app deletes each item in SABnzbd before it answers (seconds each with a big queue).
+        // The app only forgets the item (and blocklists it); Throttlearr deletes it in SABnzbd itself. Letting the app
+        // delete it in the client made the app call Throttlearr's SABnzbd front once per item, and one slow delete in
+        // a queue of thousands made the app fail the whole batch.
+        // The app's queue ids change as it refreshes, so they are read again now, by download id.
         const apps = new Map(this.apps().map((a) => [a.name, a]));
+        const appIdOf = new Map(this.store.inClient().map((r) => [r.upstream_id, r.id]));
         const byApp = new Map();
         for (const j of list) byApp.set(j.app, [...(byApp.get(j.app) ?? []), j]);
         for (const [name, jobs] of byApp) {
           const app = apps.get(name);
           if (!app) continue;
+          const fresh = new Map();
+          for (const x of await appQueue(app, { fetchFn: this.fetchFn })) {
+            const id = String(x.downloadId ?? "").toLowerCase();
+            if (id) fresh.set(id, [...(fresh.get(id) ?? []), x.id]);
+          }
+          // A release missing its articles is dead: blocklisted, and the app searches again (few at a time).
+          const opts = { fetchFn: this.fetchFn, removeFromClient: false, blocklist: kind === "badName" || kind === "language" || kind === "missing", skipRedownload: kind !== "missing" };
           for (let i = 0; i < jobs.length; i += REMOVE_BATCH) {
             const part = jobs.slice(i, i + REMOVE_BATCH);
-            // A release missing its articles is dead: blocklisted, and the app searches again (few at a time).
-            await removeFromQueue(app, part.flatMap((j) => j.queueIds), { fetchFn: this.fetchFn, blocklist: kind === "badName" || kind === "language" || kind === "missing", skipRedownload: kind !== "missing" });
+            const ids = part.flatMap((j) => fresh.get(String(appIdOf.get(j.nzo) ?? j.nzo).toLowerCase()) ?? []);
+            if (ids.length) {
+              try {
+                await removeFromQueue(app, ids, opts);
+              } catch (err) {
+                // One id the app no longer knows (404) fails the whole bulk call: then one at a time, skipping those.
+                if (!/answered 404/.test(err.message)) throw err;
+                for (const id of ids) await removeFromQueue(app, [id], opts).catch((e) => { if (!/answered 404/.test(e.message)) throw e; });
+              }
+            }
+            await this.upstream.call({ mode: "queue", name: "delete", value: part.map((j) => j.nzo).join(","), del_files: "1" }, { timeoutMs: SAB_DELETE_TIMEOUT_MS });
             for (const j of part) gone.add(j.nzo);
           }
         }
