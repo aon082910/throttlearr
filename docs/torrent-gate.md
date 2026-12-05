@@ -33,8 +33,9 @@ rdt-client (`QBittorrentController.cs`) answers all of the calls above. Its logi
    - `torrents/info`: the client's list plus held ones as `queuedDL`, progress 0, with that hash and category.
    - `properties`, `files`, `setShareLimits`, `topPrio`, `setForceStart`, `setCategory` on a held hash are answered
      here. `delete` of a held hash drops it here; any other hash goes on to the client.
-   - Store: `jobs` gets `protocol` and `hash`. The SABnzbd release loop must skip torrents and the torrent loop
-     must skip usenet jobs.
+   - Store: a separate `torrents` table (not `jobs`), so the SABnzbd loop never sees torrents.
+   - A torrent the client refuses (`Fails.` or a 4xx) is dropped and the next one goes; a 5xx or an unreachable
+     client stops the pass and keeps the order. An add whose hash the client already has is passed on.
    - Cleanuparr: check which client it reads before going live. A held torrent at `queuedDL` with 0 progress must
      not trip its stalled or slow rules.
 3. **Checks and refusal.** Radarr's history `downloadId` for a torrent is its hash, so the name and language checks

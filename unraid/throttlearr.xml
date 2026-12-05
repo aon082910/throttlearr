@@ -32,6 +32,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.5.0)
+- New: torrent gate (off unless TORRENT_UPSTREAM_URL is set). Throttlearr answers the qBittorrent API on port 8085 in front of a torrent client (rdt-client for TorBox or Real-Debrid, or qBittorrent). Point the app's qBittorrent client at Throttlearr with its API key as the password.
+- With TORRENT_MAX_ACTIVE set, a torrent grab is held while the client has that many downloading, shown to the app as queued, and sent in order when a slot frees. A torrent the client refuses is dropped so it does not block the rest.
+- Torrent grabs are not name or language checked yet.
 ### 2026-12-05 (0.4.1)
 - Fix: with NAME_CHECK=reject a new grab is held for its check even when a slot is free (the app writes its record only after the grab, so a grab sent at once was never checked). It goes out within seconds once checked; a Force grab still goes at once.
 - Language check: a dual or multi language release (DL, DUAL, MULTI) with English subtitles keeps English.

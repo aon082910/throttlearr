@@ -35,13 +35,15 @@ export class TorrentGate {
     return JSON.parse(r.body.toString() || "null");
   }
 
-  /** Torrents in the client still downloading, read at most every few seconds. */
-  async active({ fresh = false } = {}) {
-    if (!fresh && this.measured && this.now() - this.measured.at < MEASURE_CACHE_MS) return this.measured.n;
-    const list = await this.#json("torrents/info");
-    const n = (list ?? []).filter((t) => ACTIVE.has(t.state)).length;
-    this.measured = { at: this.now(), n };
-    return n;
+  /** The client's torrents: {n: still downloading, hashes}, read at most every few seconds. */
+  async #client({ fresh = false } = {}) {
+    if (!fresh && this.measured && this.now() - this.measured.at < MEASURE_CACHE_MS) return this.measured;
+    const list = (await this.#json("torrents/info")) ?? [];
+    this.measured = { at: this.now(), n: list.filter((t) => ACTIVE.has(t.state)).length, hashes: new Set(list.map((t) => String(t.hash).toLowerCase())) };
+    return this.measured;
+  }
+  async active(opts) {
+    return (await this.#client(opts)).n;
   }
 
   /** Where the client saves, for held torrents in the list (the app checks the path once the torrent is done). */
@@ -84,6 +86,12 @@ export class TorrentGate {
       if (!items.length) return null;
       let reason;
       try {
+        // Already in the client (added there before): the client answers for it, not a held copy.
+        if (this.cfg.torrentMaxActive && items.some((it) => this.measured?.hashes?.has(it.hash))) return null;
+        if (this.cfg.torrentMaxActive) {
+          const c = await this.#client();
+          if (items.some((it) => c.hashes.has(it.hash))) return null;
+        }
         reason = await this.#holdReason();
       } catch (err) {
         reason = `Torrent client unreachable (${err.message})`;
@@ -181,7 +189,9 @@ export class TorrentGate {
     const req = new Response(fd);
     const r = await this.upstream.call("POST", "torrents/add", "", { "content-type": req.headers.get("content-type") }, Buffer.from(await req.arrayBuffer()));
     const text = r.body.toString().trim();
-    if (r.status !== 200 || text === "Fails.") throw new Error(`torrent client refused the add (${r.status} ${text.slice(0, 80)})`);
+    // "Fails." or a 4xx: the client will not take this torrent, now or later. A 5xx may pass: tried again later.
+    if (text === "Fails." || (r.status >= 400 && r.status < 500)) throw Object.assign(new Error(`torrent client refused it (${r.status} ${text.slice(0, 80)})`), { refused: true });
+    if (r.status !== 200) throw new Error(`torrent client answered ${r.status} ${text.slice(0, 80)}`);
     this.store.endTorrent(t.hash, "released");
     this.store.event(null, "released", `torrent ${t.name}`);
     this.log("released", `torrent ${t.name}`);
@@ -200,7 +210,13 @@ export class TorrentGate {
         for (const t of held) this.store.setTorrentReason(t.hash, `Torrent client unreachable (${err.message})`);
         return;
       }
+      const inClient = this.measured?.hashes ?? new Set();
       for (const t of held) {
+        if (inClient.has(t.hash)) {
+          // Added to the client some other way meanwhile: nothing left to send.
+          this.store.endTorrent(t.hash, "released", "Already in the torrent client");
+          continue;
+        }
         if (max && n >= max) {
           this.store.setTorrentReason(t.hash, `Torrent client has ${n} of ${max} downloading`);
           continue;
@@ -209,9 +225,16 @@ export class TorrentGate {
           await this.#release(t);
           n++;
         } catch (err) {
-          this.store.setTorrentReason(t.hash, err.message);
           this.log("release-error", `torrent ${t.name}`, err.message);
-          return; // keep the order: the next one waits until this one goes
+          if (err.refused) {
+            // Dropped, so it does not block the ones behind it. (The app is not told yet: torrents are not refused
+            // through the app until the name check covers them.)
+            this.store.endTorrent(t.hash, "removed", `Not sent: ${err.message}`);
+            this.store.event(null, "rejected", `torrent ${t.name}: ${err.message}`);
+            continue;
+          }
+          this.store.setTorrentReason(t.hash, err.message);
+          return; // the client is having trouble: keep the order and try again next pass
         }
       }
       this.measured = null;

@@ -31,7 +31,11 @@ async function startFakeQbit({ user = "rdt", password = "rdt-pass" } = {}) {
     if (path === "/api/v2/app/webapiVersion") return res.end("2.9.3");
     if (req.headers.cookie !== state.cookie) { res.writeHead(403); return res.end("Forbidden"); }
     if (path === "/api/v2/torrents/info") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(state.torrents)); }
-    if (path === "/api/v2/torrents/add") { state.adds.push({ type: req.headers["content-type"], body }); return res.end("Ok."); }
+    if (path === "/api/v2/torrents/add") {
+      if (state.refuse && body.includes(state.refuse)) return res.end("Fails.");
+      state.adds.push({ type: req.headers["content-type"], body });
+      return res.end("Ok.");
+    }
     if (path === "/api/v2/app/preferences") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ save_path: "/data/downloads" })); }
     if (path.startsWith("/api/v2/torrents/")) { state.other.push({ path, body: body.toString() }); return res.end(""); }
     res.writeHead(404);
@@ -187,4 +191,33 @@ test("info-hash: magnet in hex or base32, and the SHA-1 of a .torrent file's inf
   assert.equal(torrentInfo(file).hash, createHash("sha1").update(Buffer.from(info, "latin1")).digest("hex"));
   assert.throws(() => torrentInfo(Buffer.from("d4:infoi1e")), /bad torrent file/);
   assert.throws(() => torrentInfo(Buffer.from("l".repeat(100000))), /bad torrent file/, "deep nesting is refused, not a stack overflow");
+});
+
+test("a torrent the client refuses is dropped and does not block the ones behind it; one already in the client passes", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", TORRENT_MAX_ACTIVE: "1" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const auth = { authorization: "Bearer front" };
+  await fetch(`${g.base}/api/v2/torrents/add`, { ...form({ urls: MAGNET, category: "radarr" }), headers: { ...auth, "content-type": "application/x-www-form-urlencoded" } });
+  const fd = new FormData();
+  fd.append("torrents", new Blob([tfile("Show.S01.1080p")]), "show.torrent");
+  await fetch(`${g.base}/api/v2/torrents/add`, { method: "POST", headers: auth, body: fd });
+  assert.equal(g.store.heldTorrents().length, 2);
+
+  qb.state.refuse = MAGNET; // the client will not take the first one
+  qb.state.torrents[0].state = "uploading";
+  await g.gate.tick();
+  assert.equal(g.store.torrent(HASH).state, "removed");
+  assert.match(g.store.torrent(HASH).reason, /refused/);
+  assert.equal(qb.state.adds.length, 1, "the one behind it went");
+  assert.equal(g.store.heldTorrents().length, 0);
+
+  // Full again, but a magnet whose hash the client already has is passed on, not held.
+  qb.state.refuse = null;
+  qb.state.torrents.push({ hash: HASH, state: "downloading", category: "radarr" });
+  await g.gate.tick();
+  const r = await fetch(`${g.base}/api/v2/torrents/add`, { ...form({ urls: MAGNET, category: "radarr" }), headers: { ...auth, "content-type": "application/x-www-form-urlencoded" } });
+  assert.equal(await r.text(), "Ok.");
+  assert.equal(qb.state.adds.length, 2, "passed straight on");
+  assert.equal(g.store.heldTorrents().length, 0);
 });
