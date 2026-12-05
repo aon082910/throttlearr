@@ -15,6 +15,7 @@ export const KINDS = ["orphan", "language", "badName", "duplicate", "haveFile"];
 const SAB_PAGE = 2000;
 const LIST_MAX = 3000; // jobs kept per kind in the saved result
 const STALE_MS = 2 * 3_600_000; // a scan older than this must be run again before removing
+const REMOVE_BATCH = 25; // jobs per app call when removing
 
 /** What a queue item was grabbed for: one key per movie, episode or album. */
 function targetKeys(q) {
@@ -156,34 +157,42 @@ export class Backlog {
     if (Date.now() - s.at > STALE_MS) throw new Error("the last scan is more than 2 hours old: scan again first");
     const list = s.jobs[kind];
     this.removing = kind;
-    let done = 0;
+    const gone = new Set(); // nzo ids removed, counted per batch the client or app confirmed
+    let error = null;
     try {
       if (kind === "orphan") {
         for (let i = 0; i < list.length; i += 100) {
-          const ids = list.slice(i, i + 100).map((j) => j.nzo);
-          await this.upstream.call({ mode: "queue", name: "delete", value: ids.join(","), del_files: "1" });
-          done += ids.length;
+          const part = list.slice(i, i + 100);
+          await this.upstream.call({ mode: "queue", name: "delete", value: part.map((j) => j.nzo).join(","), del_files: "1" });
+          for (const j of part) gone.add(j.nzo);
         }
       } else {
+        // Small batches: the app deletes each item in SABnzbd before it answers (seconds each with a big queue).
         const apps = new Map(this.apps().map((a) => [a.name, a]));
         const byApp = new Map();
-        for (const j of list) byApp.set(j.app, [...(byApp.get(j.app) ?? []), ...j.queueIds]);
-        for (const [name, ids] of byApp) {
+        for (const j of list) byApp.set(j.app, [...(byApp.get(j.app) ?? []), j]);
+        for (const [name, jobs] of byApp) {
           const app = apps.get(name);
           if (!app) continue;
-          for (let i = 0; i < ids.length; i += 200) {
-            await removeFromQueue(app, ids.slice(i, i + 200), { fetchFn: this.fetchFn, blocklist: kind === "badName" || kind === "language", skipRedownload: true });
+          for (let i = 0; i < jobs.length; i += REMOVE_BATCH) {
+            const part = jobs.slice(i, i + REMOVE_BATCH);
+            await removeFromQueue(app, part.flatMap((j) => j.queueIds), { fetchFn: this.fetchFn, blocklist: kind === "badName" || kind === "language", skipRedownload: true });
+            for (const j of part) gone.add(j.nzo);
           }
         }
-        done = list.length;
       }
+    } catch (err) {
+      error = err.message;
+      throw err;
     } finally {
       this.removing = null;
-      const left = { ...s, jobs: { ...s.jobs, [kind]: list.slice(done) }, counts: { ...s.counts, [kind]: list.length - done }, removed: { ...(s.removed ?? {}), [kind]: ((s.removed ?? {})[kind] ?? 0) + done } };
-      left.bytes = { ...s.bytes, [kind]: left.jobs[kind].reduce((t, r) => t + r.bytes, 0) };
+      const rest = list.filter((j) => !gone.has(j.nzo));
+      const done = gone.size;
+      const left = { ...s, jobs: { ...s.jobs, [kind]: rest }, counts: { ...s.counts, [kind]: rest.length }, removed: { ...(s.removed ?? {}), [kind]: ((s.removed ?? {})[kind] ?? 0) + done } };
+      left.bytes = { ...s.bytes, [kind]: rest.reduce((t, r) => t + r.bytes, 0) };
       this.store.kvSet("backlogScan", JSON.stringify(left));
-      this.store.event(null, "backlog", `Removed ${done} ${kind} jobs from the web page`);
+      this.store.event(null, "backlog", `Removed ${done} of ${list.length} ${kind} jobs from the web page${error ? ` (stopped: ${error}; scan again to see what is left)` : ""}`);
     }
-    return { done };
+    return { done: gone.size };
   }
 }

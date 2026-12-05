@@ -254,11 +254,11 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
           return sendJson(res, { ok: true });
         }
         if (path === "/_/backlog/remove") {
-          try {
-            return sendJson(res, { ok: true, ...(await backlog.remove(String(body.kind))) });
-          } catch (err) {
-            return sendJson(res, { ok: false, error: err.message }, 400);
-          }
+          // Thousands of jobs take minutes: answer after 3 s at most and let it run on (the page shows "Removing").
+          const run = backlog.remove(String(body.kind));
+          run.catch((err) => log("backlog", err.message));
+          const r = await Promise.race([run.then((x) => ({ ok: true, ...x }), (err) => ({ ok: false, error: err.message })), new Promise((ok) => setTimeout(() => ok({ ok: true, started: true }), 3000))]);
+          return sendJson(res, r, r.ok ? 200 : 400);
         }
         if (path === "/_/switch") {
           engine.setFlag(body.name, !!body.value);

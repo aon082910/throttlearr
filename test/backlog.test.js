@@ -74,3 +74,25 @@ test("judgeBacklog: Throttlearr's own jobs are found by its id; a category no ap
   const r = judgeBacklog(slots, [{ app: radarr, items }], { ownIds: new Map([["SAB_1", "thr_abc"]]) });
   assert.deepEqual(r.counts, { orphan: 0, language: 0, badName: 0, duplicate: 0, haveFile: 0 });
 });
+
+test("Backlog remove: small batches; a batch that fails stops the run and only confirmed jobs count", async () => {
+  const store = new Store(mkdtempSync(join(tmpdir(), "thr-bl2-")));
+  const m = movie(1, "Heat", 1995, { movieFileId: 9 });
+  const jobs = Array.from({ length: 60 }, (_, i) => ({ nzo: `n${i}`, name: `Heat.1995.${i}`, bytes: 1, app: "radarr", queueIds: [i] }));
+  store.kvSet("backlogScan", JSON.stringify({ at: Date.now(), total: 60, counts: { orphan: 0, language: 0, badName: 0, duplicate: 0, haveFile: 60 }, bytes: {}, jobs: { orphan: [], language: [], badName: [], duplicate: [], haveFile: jobs } }));
+  let n = 0;
+  const fetchFn = async (url, opts) => {
+    n++;
+    if (n === 2) return { ok: false, status: 500, json: async () => null };
+    assert.equal(JSON.parse(opts.body).ids.length, 25);
+    return { ok: true, status: 200, json: async () => null };
+  };
+  const bl = new Backlog({ cfg: {}, store, upstream: null, apps: () => [radarr], fetchFn });
+  await assert.rejects(bl.remove("haveFile"), /500/);
+  const s = bl.summary();
+  assert.equal(s.removed.haveFile, 25);
+  assert.equal(s.counts.haveFile, 35);
+  assert.match(store.recentEvents(1)[0].msg, /Removed 25 of 60 haveFile jobs.*stopped/);
+  void m;
+  store.close();
+});

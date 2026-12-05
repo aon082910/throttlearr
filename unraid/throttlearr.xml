@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.11.1)
+- Backlog Remove: the app gets up to 10 minutes per batch of 25 (it deletes each job in SABnzbd first), the count shown is the jobs really removed, and the page answers at once while removal runs on.
 ### 2026-12-05 (0.11.0)
 - Requests first: with SEERR_URL and SEERR_API_KEY, held jobs for titles requested in Overseerr or Jellyseerr are sent before the rest.
 - Fair share (FAIR_SHARE, on): among held jobs of the same priority, the categories take turns.

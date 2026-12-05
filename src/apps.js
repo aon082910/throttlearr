@@ -5,6 +5,8 @@
 
 const TIMEOUT_MS = 10_000;
 const SEARCH_TIMEOUT_MS = 180_000; // the app searches every indexer: 20-60 s is normal
+// The app deletes each item in the download client before it answers: with a busy SABnzbd that takes seconds each.
+const REMOVE_TIMEOUT_MS = 600_000;
 
 /** Configured apps, from RADARR_URL / RADARR_API_KEY and the like. Lidarr's API is v1, the others v3. */
 export function appsFromConfig(cfg) {
@@ -106,8 +108,8 @@ export async function torrentQueue(app, { fetchFn = fetch } = {}) {
  * Remove queue items as failed: the app blocklists the release, has its download client delete it, and (with its
  * "redownload failed" setting) searches again. The way to refuse a torrent: qBittorrent has no failed state.
  */
-export function removeFromQueue(app, ids, { fetchFn = fetch, blocklist = true, skipRedownload = false } = {}) {
-  return call(app, `/queue/bulk?removeFromClient=true&blocklist=${blocklist}&skipRedownload=${skipRedownload}`, { fetchFn, method: "DELETE", body: { ids } });
+export function removeFromQueue(app, ids, { fetchFn = fetch, blocklist = true, skipRedownload = false, timeoutMs = REMOVE_TIMEOUT_MS } = {}) {
+  return call(app, `/queue/bulk?removeFromClient=true&blocklist=${blocklist}&skipRedownload=${skipRedownload}`, { fetchFn, method: "DELETE", body: { ids }, timeoutMs });
 }
 
 const INCLUDE = { radarr: "&includeMovie=true", lidarr: "&includeArtist=true&includeAlbum=true" };
