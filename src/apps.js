@@ -88,11 +88,18 @@ export function pickRelease(releases, { refused = new Set(), check = () => true 
   );
 }
 
-/** The app's queue items (ids) for a download id: one per episode for a season pack. */
-export async function queueIds(app, downloadId, { fetchFn = fetch } = {}) {
-  const body = await call(app, "/queue?page=1&pageSize=1000", { fetchFn });
-  const id = String(downloadId).toLowerCase();
-  return (body?.records ?? body ?? []).filter((r) => String(r.downloadId ?? "").toLowerCase() === id).map((r) => r.id);
+/**
+ * The app's torrent queue: download id (lower case) -> queue item ids (one per episode for a season pack). Only
+ * torrents: the live usenet queues hold thousands of items (Radarr 4833, Sonarr 7432), far past one page.
+ */
+export async function torrentQueue(app, { fetchFn = fetch } = {}) {
+  const body = await call(app, "/queue?page=1&pageSize=1000&protocol=torrent", { fetchFn });
+  const out = new Map();
+  for (const r of body?.records ?? body ?? []) {
+    const id = String(r.downloadId ?? "").toLowerCase();
+    if (id) out.set(id, [...(out.get(id) ?? []), r.id]);
+  }
+  return out;
 }
 
 /**

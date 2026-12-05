@@ -2,7 +2,7 @@
 // The apps keep seeing a held torrent in the list (as queued, under the hash they worked out themselves), so they
 // wait for it as they would for a torrent queued in the client.
 import { magnetInfo, torrentInfo } from "./torrent.js";
-import { appsFromConfig, findGrab, queueIds, removeFromQueue } from "./apps.js";
+import { appsFromConfig, findGrab, torrentQueue, removeFromQueue } from "./apps.js";
 import { judgeRelease, targetFromRecord } from "./namecheck.js";
 
 const MEASURE_CACHE_MS = 5_000;
@@ -245,9 +245,10 @@ export class TorrentGate {
     const cfg = this.cfg;
     const apps = appsFromConfig(cfg);
     if (cfg.nameCheck === "off" || !apps.length) return;
+    const queues = new Map(); // app name -> its torrent queue, read once a pass
     for (const t of this.store.heldTorrents()) {
       if (t.refused) {
-        await this.#refuse(t, apps).catch((err) => this.log("torrent-refuse", t.name, err.message));
+        await this.#refuse(t, apps, queues).catch((err) => this.log("torrent-refuse", t.name, err.message));
         continue;
       }
       if (t.name_check !== null || t.name_tries >= NAME_TRIES) continue;
@@ -272,14 +273,15 @@ export class TorrentGate {
       const reason = `Name check: ${verdict.reason}`;
       this.store.updateTorrent(t.hash, { refused: reason, reason: `${reason}. Removing it through ${found.app.name}` });
       this.log("rejected", `torrent ${t.name}`, reason);
-      await this.#refuse({ ...t, refused: reason }, [found.app]).catch((err) => this.log("torrent-refuse", t.name, err.message));
+      await this.#refuse({ ...t, refused: reason }, [found.app], queues).catch((err) => this.log("torrent-refuse", t.name, err.message));
     }
   }
 
   /** Ask the app to remove a refused torrent from its queue as failed (it blocklists it and searches again). */
-  async #refuse(t, apps) {
+  async #refuse(t, apps, queues) {
     for (const app of apps) {
-      const ids = await queueIds(app, t.hash, { fetchFn: this.fetchFn });
+      if (!queues.has(app.name)) queues.set(app.name, await torrentQueue(app, { fetchFn: this.fetchFn }));
+      const ids = queues.get(app.name).get(t.hash) ?? [];
       if (!ids.length) continue;
       await removeFromQueue(app, ids, { fetchFn: this.fetchFn });
       this.store.endTorrent(t.hash, "removed", `${t.refused}; ${app.name} blocklisted it and searches again`);

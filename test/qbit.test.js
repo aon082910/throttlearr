@@ -235,7 +235,7 @@ function fakeRadarrT(grabs) {
       const r = grabs.get(id);
       return json({ records: r ? [{ eventType: "grabbed", downloadId: id, movieId: 1, ...r }] : [] });
     }
-    if (u.pathname.endsWith("/queue")) return json({ records: [...grabs.keys()].map((id, i) => ({ id: 100 + i, downloadId: id })) });
+    if (u.pathname.endsWith("/queue")) return u.searchParams.get("protocol") !== "torrent" ? json({ records: [] }) : json({ records: [...grabs.keys()].map((id, i) => ({ id: 100 + i, downloadId: id })) });
     if (u.pathname.endsWith("/queue/bulk")) return { ok: true, status: 200, json: async () => { throw new Error("empty"); } };
     return { ok: false, status: 404, json: async () => ({}) };
   };
