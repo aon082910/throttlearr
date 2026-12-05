@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.6.1)
+- Web page: with the torrent client set, a Torrents card lists held torrents in line (why each waits, and its name check) and the torrents refused by the checks.
 ### 2026-12-05 (0.6.0)
 - Torrent grabs get the name and language check. With NAME_CHECK=reject each new torrent waits a few seconds for its check before it goes to the torrent client; one that fails is removed through the app (blocklisted, so the app searches again) and never downloaded.
 - No change for usenet grabs.

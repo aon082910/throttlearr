@@ -82,6 +82,10 @@ export class Store {
   heldTorrents() {
     return this.db.prepare("SELECT * FROM torrents WHERE state = 'held' ORDER BY created").all();
   }
+  /** The last n torrents refused by a check (newest first). */
+  refusedTorrents(n = 20) {
+    return this.db.prepare("SELECT * FROM torrents WHERE refused IS NOT NULL AND state = 'removed' ORDER BY released_at DESC LIMIT ?").all(n);
+  }
   torrent(hash) {
     return this.db.prepare("SELECT * FROM torrents WHERE hash = ?").get(String(hash).toLowerCase()) ?? null;
   }

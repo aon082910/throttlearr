@@ -275,6 +275,10 @@ test("torrents: with NAME_CHECK=reject each is held for its check; a mismatch is
   assert.equal(gone.state, "removed");
   assert.match(gone.reason, /Name check: .*50 First Dates.*radarr blocklisted it/);
   assert.equal(g.store.heldTorrents().length, 0);
+  // The web page lists it under the torrents refused by the checks.
+  const st = await (await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` } })).json();
+  assert.equal(st.torrents.held.length, 0);
+  assert.deepEqual(st.torrents.refused.map((x) => x.name), ["Primer.2004.1080p"]);
 });
 
 test("torrents: name check off holds nothing without a limit; an unknown torrent goes after a few lookups", async (t) => {

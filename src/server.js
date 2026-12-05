@@ -99,6 +99,16 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         .map((j, i) => ({ ...j, position: i + 1 })),
       countMode: cfg.countMode,
       rejected: store.inState("rejected", "expired").slice(-20).reverse().map((j) => ({ id: j.id, name: j.name, reason: j.reason, at: j.created })),
+      // The torrent front (null when TORRENT_UPSTREAM_URL is not set): held torrents in line, and recent refusals.
+      torrents: torrentGate
+        ? {
+            client: cfg.torrentUrl,
+            maxActive: cfg.torrentMaxActive,
+            active: torrentGate.measured?.n ?? null,
+            held: store.heldTorrents().map((t, i) => ({ position: i + 1, hash: t.hash, name: t.name, cat: t.cat, size: t.size, since: t.created, reason: t.reason, nameCheck: t.name_check?.startsWith("warn") ? t.name_check.slice(6) : t.name_check })),
+            refused: store.refusedTorrents(20).map((t) => ({ name: t.name, reason: t.reason, at: t.released_at })),
+          }
+        : null,
       events: store.recentEvents(40),
       serverTime: Date.now(),
     };

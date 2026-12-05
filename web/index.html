@@ -66,6 +66,14 @@
     <div class="row" id="pager"></div>
   </div>
 
+  <div class="card" id="tcard" hidden>
+    <h2>Torrents held (<span id="tN">0</span>)</h2>
+    <div class="ev" id="tinfo"></div>
+    <div id="theld"></div>
+    <h2 style="margin-top:12px">Torrents refused by the checks</h2>
+    <div id="trefused"></div>
+  </div>
+
   <div class="card">
     <h2>Refused by the checks</h2>
     <div id="rejected"></div>
@@ -161,8 +169,28 @@ function render(s) {
   const rej = $("rejected");
   if (!s.rejected.length) rej.replaceChildren(el("div", "Nothing refused.", "empty"));
   else { const t = el("table"); for (const j of s.rejected) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.reason || "")); t.append(r); } rej.replaceChildren(t); }
+  renderTorrents(s.torrents);
   $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
 }
+function renderTorrents(t) {
+  $("tcard").hidden = !t;
+  if (!t) return;
+  $("tN").textContent = t.held.length;
+  $("tinfo").textContent = "Torrent client " + t.client + ": " + (t.active ?? "?") + " downloading" + (t.maxActive ? " of " + t.maxActive : " (no limit)");
+  if (!t.held.length) $("theld").replaceChildren(el("div", "No torrent is waiting.", "empty"));
+  else {
+    const tb = el("table");
+    for (const x of t.held) {
+      const r = el("tr");
+      r.append(el("td", String(x.position)), el("td", x.name, "n"), el("td", x.cat || ""), el("td", x.size ? fmtGB(x.size) : ""), el("td", x.reason || ""), el("td", x.nameCheck || "not checked yet"));
+      tb.append(r);
+    }
+    $("theld").replaceChildren(tb);
+  }
+  if (!t.refused.length) $("trefused").replaceChildren(el("div", "Nothing refused.", "empty"));
+  else { const tb = el("table"); for (const x of t.refused) { const r = el("tr"); r.append(el("td", x.name, "n"), el("td", x.reason || "")); tb.append(r); } $("trefused").replaceChildren(tb); }
+}
+
 // The held list keeps its own search, filter, page and selection between the 5-second refreshes.
 const PAGE = 50, PRIO = { "-1": "Low", "0": "Normal", "1": "High", "2": "Force", "-2": "Paused" };
 let last = null, page = 0; const selected = new Set();
