@@ -89,11 +89,17 @@ export function loadConfig(env = process.env) {
     apps[name] = { url, key: env[`${K}_API_KEY`] ?? "" };
   }
   const radarrUrl = apps.radarr.url;
+  // The torrent client behind the qBittorrent front (/api/v2). Empty: no torrent front at all.
+  const torrentUrl = (env.TORRENT_UPSTREAM_URL ?? "").trim().replace(/\/+$/, "");
+  if (torrentUrl && !/^https?:\/\//i.test(torrentUrl)) throw new Error("TORRENT_UPSTREAM_URL must start with http:// or https://");
   const cfg = {
     port: num("PORT", 8085),
     configDir: env.CONFIG_DIR ?? "/config",
     upstreamUrl,
     upstreamKey: env.UPSTREAM_API_KEY ?? "",
+    torrentUrl,
+    torrentUser: env.TORRENT_UPSTREAM_USER ?? "",
+    torrentPassword: env.TORRENT_UPSTREAM_PASSWORD ?? "",
     apiKey: env.API_KEY ?? "", // empty: generated on first start and kept in the database
     uiUser: env.UI_USER ?? "",
     uiPassword: env.UI_PASSWORD ?? "",

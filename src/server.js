@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createSabHandler } from "./sab.js";
+import { createQbitHandler, QbitUpstream } from "./qbit.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
 import { releaseOrder } from "./rules.js";
 
@@ -63,6 +64,10 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     store.kvSet("uiPassword", uiPassword);
   }
   const sab = createSabHandler({ engine, store, upstream, cfg, getApiKey: () => apiKey });
+  // engine.fetchFn is used so tests can stand in for the torrent client the same way they do for the apps.
+  const qbit = cfg.torrentUrl
+    ? createQbitHandler({ upstream: new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }), getApiKey: () => apiKey })
+    : null;
 
   const send = (res, status, type, body) => {
     res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
@@ -136,6 +141,15 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         return sendJson(res, { status: "ok", upstream: engine.last.ok, held: store.heldCount(), version });
       }
       if (path === "/metrics") return send(res, 200, "text/plain; version=0.0.4", metrics());
+
+      // The qBittorrent front for torrent clients (TORRENT_UPSTREAM_URL). Not set: no such API here.
+      if (path.startsWith("/api/v2/")) {
+        if (!qbit) return send(res, 404, "text/plain", "No torrent client is set (TORRENT_UPSTREAM_URL)");
+        const body = req.method === "POST" ? await readBody(req, cfg.maxNzbBytes + 1_000_000) : Buffer.alloc(0);
+        const r = await qbit(req, path.slice("/api/v2/".length), url.search, body);
+        res.writeHead(r.status, { "content-type": r.type, ...(r.headers ?? {}) });
+        return res.end(r.body);
+      }
 
       if (path === "/api" || path === "/sabnzbd/api") {
         const q = Object.fromEntries(url.searchParams);

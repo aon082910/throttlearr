@@ -44,6 +44,8 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `RADARR_URL`, `RADARR_API_KEY` | none | Radarr: name check for held movie grabs, and replacing refused grabs |
 | `SONARR_URL`, `LIDARR_URL`, `WHISPARR_URL` (each with `_API_KEY`) | none | Replacing refused grabs for that app |
 | `REPLACE_REFUSED` | `on` | A refused grab is replaced: the app that grabbed it is asked for its search results and the first release it accepts that Throttlearr would not refuse is grabbed through the app |
+| `TORRENT_UPSTREAM_URL` | (empty) | A torrent client with the qBittorrent API (rdt-client, qBittorrent). Set: Throttlearr answers the qBittorrent API on `/api/v2` too; in the app, add a qBittorrent client pointed at Throttlearr with Throttlearr's API key as the password. For now every call is passed on (nothing held yet); see `docs/torrent-gate.md` |
+| `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
 | `NAME_CHECK` | `warn` | `warn` marks a held grab whose name does not match the movie Radarr grabbed it for (or fails the language check); `reject` refuses it (Radarr blocklists it and searches again); `off` |
 | `PORT` | `8085` | Web page and API |

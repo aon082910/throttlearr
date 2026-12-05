@@ -218,6 +218,16 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Description="Optional: Whisparr's API key."
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
+  <Config Name="Torrent client URL" Target="TORRENT_UPSTREAM_URL" Default="" Mode=""
+          Description="Optional. A torrent client with the qBittorrent API (rdt-client, qBittorrent), e.g. http://rdtclient:6500. Set: Throttlearr also answers the qBittorrent API; in the app add a qBittorrent client pointed at Throttlearr with its API key as the password. For now every call is passed on (nothing is held yet)."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Torrent client user" Target="TORRENT_UPSTREAM_USER" Default="" Mode=""
+          Description="Login user for that torrent client."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Torrent client password" Target="TORRENT_UPSTREAM_PASSWORD" Default="" Mode=""
+          Description="Login password for that torrent client. Never shown or exported."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
   <Config Name="Language check" Target="LANGUAGE_CHECK" Default="on" Mode=""
           Description="on = with the name check on (warn or reject), a held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name. GERMAN.DL (German + English) passes; GERMAN or ITA alone does not. off = language not checked."
           Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
