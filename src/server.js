@@ -67,7 +67,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   const sab = createSabHandler({ engine, store, upstream, cfg, getApiKey: () => apiKey });
   // engine.fetchFn is used so tests can stand in for the torrent client the same way they do for the apps.
   const qbUp = cfg.torrentUrl ? new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
-  const torrentGate = qbUp ? new TorrentGate({ cfg, store, upstream: qbUp, log }) : null;
+  const torrentGate = qbUp ? new TorrentGate({ cfg, store, upstream: qbUp, log, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
   const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 
   const send = (res, status, type, body) => {
@@ -231,6 +231,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     }
   });
   server.torrentGate = torrentGate;
+  server.on("close", () => torrentGate?.stop());
   server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
   return server;
 }

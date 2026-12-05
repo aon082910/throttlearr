@@ -38,10 +38,14 @@ rdt-client (`QBittorrentController.cs`) answers all of the calls above. Its logi
      client stops the pass and keeps the order. An add whose hash the client already has is passed on.
    - Cleanuparr: check which client it reads before going live. A held torrent at `queuedDL` with 0 progress must
      not trip its stalled or slow rules.
-3. **Checks and refusal.** Radarr's history `downloadId` for a torrent is its hash, so the name and language checks
-   can find it. A refusal goes through the app instead of the client: `DELETE /api/v3/queue/{id}?blocklist=true`
-   (and `removeFromClient=true`), which blocklists the release and lets the app search again. A `.torrent`
-   file list can also run the NZB file checks (a program inside).
+3. **Name and language check (done, 0.6.0).** The apps' history `downloadId` for a torrent is its info-hash in upper
+   case, so the checks look it up the same way as for usenet grabs. With `NAME_CHECK=reject` and an app set, every
+   new torrent is held "Waiting for the name check" (a torrent cannot be taken back once the client has it), looked up
+   about 5 s later, and sent on when it passes (or after 3 lookups with no record). A refused one is never sent: it
+   is removed through the app, `DELETE /api/v3/queue/bulk?removeFromClient=true&blocklist=true&skipRedownload=false`,
+   so the app blocklists it and searches again (its "redownload failed" setting). The app lists a client's torrents
+   about once a minute, so the queue lookup is tried for up to 10 passes; then the torrent is just dropped.
+   Not done: the NZB-style file checks on a `.torrent` file list (a program inside).
 
 ## Going live (needs Joseph's yes)
 

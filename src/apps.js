@@ -21,7 +21,8 @@ async function call(app, path, { fetchFn, method = "GET", body, timeoutMs = TIME
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`${app.name} answered ${res.status}`);
-  return res.status === 204 ? null : res.json();
+  if (res.status === 204 || method === "DELETE") return null; // a DELETE answers with an empty body
+  return res.json();
 }
 
 /**
@@ -85,6 +86,21 @@ export function pickRelease(releases, { refused = new Set(), check = () => true 
       return check(r);
     }) ?? null
   );
+}
+
+/** The app's queue items (ids) for a download id: one per episode for a season pack. */
+export async function queueIds(app, downloadId, { fetchFn = fetch } = {}) {
+  const body = await call(app, "/queue?page=1&pageSize=1000", { fetchFn });
+  const id = String(downloadId).toLowerCase();
+  return (body?.records ?? body ?? []).filter((r) => String(r.downloadId ?? "").toLowerCase() === id).map((r) => r.id);
+}
+
+/**
+ * Remove queue items as failed: the app blocklists the release, has its download client delete it, and (with its
+ * "redownload failed" setting) searches again. The way to refuse a torrent: qBittorrent has no failed state.
+ */
+export function removeFromQueue(app, ids, { fetchFn = fetch } = {}) {
+  return call(app, "/queue/bulk?removeFromClient=true&blocklist=true&skipRedownload=false", { fetchFn, method: "DELETE", body: { ids } });
 }
 
 /** Tell the app to grab a release from its last search; it sends it to its download client (Throttlearr). */

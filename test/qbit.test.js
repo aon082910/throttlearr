@@ -54,7 +54,7 @@ async function boot(env = {}) {
   const server = createServer({ cfg, store, engine, upstream: engine.upstream, version: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { base, cfg, store, gate: server.torrentGate, async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); await sab.close(); } };
+  return { base, cfg, store, engine, gate: server.torrentGate, async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); await sab.close(); } };
 }
 
 const form = (o) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o) });
@@ -220,4 +220,80 @@ test("a torrent the client refuses is dropped and does not block the ones behind
   assert.equal(await r.text(), "Ok.");
   assert.equal(qb.state.adds.length, 2, "passed straight on");
   assert.equal(g.store.heldTorrents().length, 0);
+});
+
+/** A pretend Radarr for torrents: history by download id (the upper-case hash), its queue, and removals. */
+function fakeRadarrT(grabs) {
+  const calls = [];
+  const json = (b) => ({ ok: true, status: 200, json: async () => b });
+  const fn = async (url, opts = {}) => {
+    if (!String(url).startsWith("http://radarr.test")) return fetch(url, opts);
+    const u = new URL(url);
+    calls.push({ method: opts.method ?? "GET", path: u.pathname, search: u.search, body: opts.body ?? null });
+    if (u.pathname.endsWith("/history")) {
+      const id = u.searchParams.get("downloadId");
+      const r = grabs.get(id);
+      return json({ records: r ? [{ eventType: "grabbed", downloadId: id, movieId: 1, ...r }] : [] });
+    }
+    if (u.pathname.endsWith("/queue")) return json({ records: [...grabs.keys()].map((id, i) => ({ id: 100 + i, downloadId: id })) });
+    if (u.pathname.endsWith("/queue/bulk")) return { ok: true, status: 200, json: async () => { throw new Error("empty"); } };
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  return { fn, calls };
+}
+
+test("torrents: with NAME_CHECK=reject each is held for its check; a mismatch is removed through the app, a match goes on", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", NAME_CHECK: "reject", RADARR_URL: "http://radarr.test", RADARR_API_KEY: "rk" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const auth = { authorization: "Bearer front" };
+  const bad = tfile("Primer.2004.1080p");
+  const { torrentInfo } = await import("../src/torrent.js");
+  const badHash = torrentInfo(bad).hash;
+  const radarr = fakeRadarrT(new Map([
+    [HASH.toUpperCase(), { movie: { title: "Film", year: 2020, originalLanguage: { name: "English" } }, languages: [{ name: "English" }] }],
+    [badHash.toUpperCase(), { movie: { title: "50 First Dates", year: 2004, originalLanguage: { name: "English" } }, languages: [{ name: "English" }] }],
+  ]));
+  g.engine.fetchFn = radarr.fn;
+
+  // No torrent limit, but both are held: a torrent cannot be taken back once the client has it.
+  await fetch(`${g.base}/api/v2/torrents/add`, { ...form({ urls: MAGNET, category: "radarr" }), headers: { ...auth, "content-type": "application/x-www-form-urlencoded" } });
+  const fd = new FormData();
+  fd.append("torrents", new Blob([bad]), "primer.torrent");
+  await fetch(`${g.base}/api/v2/torrents/add`, { method: "POST", headers: auth, body: fd });
+  assert.equal(qb.state.adds.length, 0);
+  assert.deepEqual(g.store.heldTorrents().map((x) => x.reason), ["Waiting for the name check", "Waiting for the name check"]);
+
+  await g.gate.tick();
+  assert.ok(radarr.calls.some((c) => c.search.includes(`downloadId=${HASH.toUpperCase()}`)), "looked up by the upper-case hash");
+  assert.equal(qb.state.adds.length, 1, "the match goes on");
+  assert.ok(qb.state.adds[0].body.toString().includes(MAGNET));
+  const del = radarr.calls.find((c) => c.method === "DELETE");
+  assert.ok(del && del.search.includes("blocklist=true") && del.search.includes("removeFromClient=true"));
+  assert.deepEqual(JSON.parse(del.body).ids, [101]);
+  const gone = g.store.torrent(badHash);
+  assert.equal(gone.state, "removed");
+  assert.match(gone.reason, /Name check: .*50 First Dates.*radarr blocklisted it/);
+  assert.equal(g.store.heldTorrents().length, 0);
+});
+
+test("torrents: name check off holds nothing without a limit; an unknown torrent goes after a few lookups", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", NAME_CHECK: "reject", RADARR_URL: "http://radarr.test", RADARR_API_KEY: "rk" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const radarr = fakeRadarrT(new Map());
+  g.engine.fetchFn = radarr.fn;
+  const post = (o) => fetch(`${g.base}/api/v2/torrents/add`, { ...form(o), headers: { authorization: "Bearer front", "content-type": "application/x-www-form-urlencoded" } });
+  await post({ urls: MAGNET, category: "radarr" });
+  await g.gate.tick();
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 0, "still waiting for the app's record");
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 1, "no record after 3 lookups: let go unchecked");
+  assert.equal(g.store.torrent(HASH).state, "released");
+
+  g.cfg.nameCheck = "off";
+  qb.state.torrents = [];
+  await post({ urls: MAGNET.replace("C12F", "D12F"), category: "radarr" });
+  assert.equal(qb.state.adds.length, 2, "check off, no limit: passed straight on");
 });

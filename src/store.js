@@ -61,6 +61,12 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS torrents_state ON torrents(state);
     `);
+    // 0.6.0: name and language check for torrents. name_check as for jobs; refused = why (then the app is asked to
+    // remove and blocklist it); refuse_tries = app queue lookups tried.
+    const tcols = this.db.prepare("PRAGMA table_info(torrents)").all().map((c) => c.name);
+    for (const [c, t] of [["name_check", "TEXT"], ["name_tries", "INTEGER NOT NULL DEFAULT 0"], ["refused", "TEXT"], ["refuse_tries", "INTEGER NOT NULL DEFAULT 0"]]) {
+      if (!tcols.includes(c)) this.db.exec(`ALTER TABLE torrents ADD COLUMN ${c} ${t}`);
+    }
   }
 
   /** t: {hash, name, cat, size, link, fileName, fields, file?: Buffer, reason} */
@@ -68,7 +74,8 @@ export class Store {
     this.db.prepare(
       `INSERT INTO torrents(hash, name, cat, size, link, file_name, fields, state, reason, created) VALUES(?,?,?,?,?,?,?,'held',?,?)
        ON CONFLICT(hash) DO UPDATE SET name = excluded.name, cat = excluded.cat, size = excluded.size, link = excluded.link,
-         file_name = excluded.file_name, fields = excluded.fields, state = 'held', reason = excluded.reason, created = excluded.created, released_at = NULL`
+         file_name = excluded.file_name, fields = excluded.fields, state = 'held', reason = excluded.reason, created = excluded.created, released_at = NULL,
+         name_check = NULL, name_tries = 0, refused = NULL, refuse_tries = 0`
     ).run(t.hash, t.name, t.cat ?? null, t.size ?? null, t.link ?? null, t.fileName ?? null, JSON.stringify(t.fields ?? {}), t.reason ?? null, now);
     if (t.file) writeFileSync(join(this.heldDir, `${t.hash}.torrent`), t.file);
   }
@@ -92,6 +99,12 @@ export class Store {
   }
   setTorrentCat(hash, cat) {
     this.db.prepare("UPDATE torrents SET cat = ? WHERE hash = ?").run(cat, hash);
+  }
+  /** fields: some of name_check, name_tries, refused, refuse_tries, reason. */
+  updateTorrent(hash, fields) {
+    const keys = Object.keys(fields).filter((k) => ["name_check", "name_tries", "refused", "refuse_tries", "reason"].includes(k));
+    if (!keys.length) return;
+    this.db.prepare(`UPDATE torrents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE hash = ?`).run(...keys.map((k) => fields[k]), hash);
   }
 
   kvGet(k, def = null) {

@@ -2,6 +2,8 @@
 // The apps keep seeing a held torrent in the list (as queued, under the hash they worked out themselves), so they
 // wait for it as they would for a torrent queued in the client.
 import { magnetInfo, torrentInfo } from "./torrent.js";
+import { appsFromConfig, findGrab, queueIds, removeFromQueue } from "./apps.js";
+import { judgeRelease, targetFromRecord } from "./namecheck.js";
 
 const MEASURE_CACHE_MS = 5_000;
 // States of a torrent that is still downloading (it takes a slot). Finished (*UP), stopped and broken ones do not.
@@ -9,10 +11,18 @@ const ACTIVE = new Set(["downloading", "forcedDL", "metaDL", "forcedMetaDL", "st
 // Calls that only change a torrent: answered here for a held one, passed on for the rest.
 const PER_HASH = new Set(["setShareLimits", "topPrio", "bottomPrio", "increasePrio", "decreasePrio", "setForceStart", "setForcestart", "pause", "resume", "stop", "start", "addTags", "removeTags", "setCategory", "filePrio", "setSuperSeeding", "setDownloadLimit", "setUploadLimit", "setSequentialDownload", "toggleSequentialDownload", "toggleFirstLastPiecePrio"]);
 const ETA_NONE = 8640000; // what qBittorrent sends for "no estimate"
+const CHECK_SOON_MS = 5_000; // a torrent held for the name check is looked up this soon (the app has written its record)
+const NAME_TRIES = 3; // lookups before a torrent no app has a record of is let go unchecked
+const NAME_TIMEOUT_MS = 5_000;
+const REFUSE_TRIES = 10; // queue lookups (one per pass) before a refused torrent the app does not list is just dropped
+const WAIT_NAME = "Waiting for the name check";
 
 export class TorrentGate {
-  constructor({ cfg, store, upstream, log = () => {}, now = () => Date.now() }) {
+  constructor({ cfg, store, upstream, log = () => {}, now = () => Date.now(), fetchFn = fetch }) {
     this.cfg = cfg;
+    this.fetchFn = fetchFn;
+    this.soonTimer = null;
+    this.stopped = false;
     this.store = store;
     this.upstream = upstream;
     this.log = log;
@@ -54,13 +64,35 @@ export class TorrentGate {
     return this.savePath;
   }
 
+  /** With NAME_CHECK=reject and an app set, every new torrent waits for its check (it cannot be taken back once sent). */
+  #waitName() {
+    return this.cfg.nameCheck === "reject" && appsFromConfig(this.cfg).length > 0;
+  }
+
   /** Why a new torrent must wait now, or null to send it on. */
   async #holdReason() {
     const max = this.cfg.torrentMaxActive;
-    if (!max) return null;
-    if (this.store.heldTorrents().length) return "Waiting behind older held torrents";
-    const n = await this.active();
-    return n >= max ? `Torrent client has ${n} of ${max} downloading` : null;
+    if (max) {
+      if (this.store.heldTorrents().length) return "Waiting behind older held torrents";
+      const n = await this.active();
+      if (n >= max) return `Torrent client has ${n} of ${max} downloading`;
+    }
+    return this.#waitName() ? WAIT_NAME : null;
+  }
+
+  /** Run a pass soon (a torrent held for its name check), once. */
+  #soon() {
+    if (this.soonTimer || this.stopped) return;
+    this.soonTimer = setTimeout(() => {
+      this.soonTimer = null;
+      this.tick().catch((err) => this.log("torrents", err.message));
+    }, CHECK_SOON_MS);
+    this.soonTimer.unref?.();
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.soonTimer);
   }
 
   /**
@@ -107,6 +139,7 @@ export class TorrentGate {
         this.store.event(null, "held", `torrent ${it.name}: ${reason}`);
         this.log("held", `torrent ${it.name}`, reason);
       }
+      if (this.#waitName()) this.#soon();
       return { status: 200, type: "text/plain; charset=UTF-8", body: Buffer.from("Ok.") };
     });
   }
@@ -197,10 +230,78 @@ export class TorrentGate {
     this.log("released", `torrent ${t.name}`);
   }
 
-  /** The periodic pass: release held torrents, oldest first, while the client has room. */
-  tick() {
+  /**
+   * Name and language check: look each held torrent up in the apps' history (Radarr and Sonarr use the info-hash, in
+   * upper case, as the download id) and judge its name against what it was grabbed for. A refused one is removed
+   * through the app (blocklisted, so the app searches again); it never reaches the torrent client.
+   */
+  checkNames() {
+    // One pass at a time: a pass run soon after an add and the periodic one must not look up or refuse twice.
+    this.checking ??= this.#checkNames().finally(() => { this.checking = null; });
+    return this.checking;
+  }
+
+  async #checkNames() {
+    const cfg = this.cfg;
+    const apps = appsFromConfig(cfg);
+    if (cfg.nameCheck === "off" || !apps.length) return;
+    for (const t of this.store.heldTorrents()) {
+      if (t.refused) {
+        await this.#refuse(t, apps).catch((err) => this.log("torrent-refuse", t.name, err.message));
+        continue;
+      }
+      if (t.name_check !== null || t.name_tries >= NAME_TRIES) continue;
+      const found = await findGrab(apps, t.hash.toUpperCase(), { fetchFn: this.fetchFn, log: this.log, timeoutMs: NAME_TIMEOUT_MS });
+      const rec = found?.records[0] ?? null;
+      const bare = rec && ((rec.movieId && !rec.movie) || ((rec.seriesId || rec.episodeId) && !rec.series && !rec.episode));
+      if (!rec || bare) {
+        const tries = t.name_tries + 1;
+        this.store.updateTorrent(t.hash, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
+        continue;
+      }
+      const verdict = judgeRelease(t.name, targetFromRecord(rec), { language: cfg.languageCheck });
+      if (!verdict) {
+        this.store.updateTorrent(t.hash, { name_check: "ok", name_tries: t.name_tries + 1 });
+        continue;
+      }
+      this.store.updateTorrent(t.hash, { name_check: `warn: ${verdict.reason}`, name_tries: t.name_tries + 1 });
+      if (cfg.nameCheck !== "reject") {
+        this.store.event(null, "name-check", `torrent ${t.name}: ${verdict.reason}`);
+        continue;
+      }
+      const reason = `Name check: ${verdict.reason}`;
+      this.store.updateTorrent(t.hash, { refused: reason, reason: `${reason}. Removing it through ${found.app.name}` });
+      this.log("rejected", `torrent ${t.name}`, reason);
+      await this.#refuse({ ...t, refused: reason }, [found.app]).catch((err) => this.log("torrent-refuse", t.name, err.message));
+    }
+  }
+
+  /** Ask the app to remove a refused torrent from its queue as failed (it blocklists it and searches again). */
+  async #refuse(t, apps) {
+    for (const app of apps) {
+      const ids = await queueIds(app, t.hash, { fetchFn: this.fetchFn });
+      if (!ids.length) continue;
+      await removeFromQueue(app, ids, { fetchFn: this.fetchFn });
+      this.store.endTorrent(t.hash, "removed", `${t.refused}; ${app.name} blocklisted it and searches again`);
+      this.store.event(null, "rejected", `torrent ${t.name}: ${t.refused}; ${app.name} blocklisted it`);
+      return;
+    }
+    // The app lists its download clients' torrents about once a minute: it may not show this one yet.
+    const tries = t.refuse_tries + 1;
+    this.store.updateTorrent(t.hash, { refuse_tries: tries });
+    if (tries >= REFUSE_TRIES) {
+      this.store.endTorrent(t.hash, "removed", `${t.refused} (no app listed it in its queue, so it was not blocklisted)`);
+      this.store.event(null, "rejected", `torrent ${t.name}: ${t.refused}`);
+    }
+  }
+
+  /** The periodic pass: check names, then release held torrents, oldest first, while the client has room. */
+  async tick() {
+    await this.checkNames().catch((err) => this.log("torrent-name-check", err.message));
     return this.#serial(async () => {
-      const held = this.store.heldTorrents();
+      const waitName = this.#waitName();
+      // Refused ones are on their way out; with reject on, unchecked ones wait for their check.
+      const held = this.store.heldTorrents().filter((t) => !t.refused && !(waitName && t.name_check === null && t.name_tries < NAME_TRIES));
       if (!held.length) return;
       const max = this.cfg.torrentMaxActive;
       let n;
