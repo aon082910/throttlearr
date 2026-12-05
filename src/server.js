@@ -10,6 +10,7 @@ import { applySettings, settingsOverrides, editableValues } from "./config.js";
 import { orderHeld } from "./rules.js";
 import { Backlog } from "./backlog.js";
 import { IndexerReport } from "./report.js";
+import { weeklySummary } from "./summary.js";
 import { appsFromConfig } from "./apps.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
@@ -80,7 +81,14 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   reportTimer.unref?.();
   reportFirst.unref?.();
   // BACKLOG_AUTO=safe: the nightly cleanup looks every 10 minutes whether its hour has come.
-  const autoTimer = setInterval(() => backlog.autoClean().catch((err) => log("backlog", err.message)), 10 * 60_000);
+  const autoTimer = setInterval(() => {
+    backlog.autoClean().catch((err) => log("backlog", err.message));
+    try {
+      weeklySummary({ cfg, store, notify: engine.notify, report, backlog });
+    } catch (err) {
+      log("summary", err.message);
+    }
+  }, 10 * 60_000);
   autoTimer.unref?.();
   const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 

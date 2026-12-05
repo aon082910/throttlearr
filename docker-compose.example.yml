@@ -44,6 +44,7 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # WEEKLY_SUMMARY: "on"                  # Sunday summary to the event log and webhook
       # ARTICLE_CHECK: "off"                  # off, warn or reject: sample the posts on the news server first
       # BACKLOG_AUTO: "off"                   # off or safe: nightly removal of language, missing and duplicate jobs
       # SPEED_ALERT_MIN: "15"                 # minutes slow before the alert

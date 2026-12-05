@@ -54,6 +54,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `TORRENT_MAX_ACTIVE` | `0` | Torrents still downloading in the torrent client before new ones are held (as queued, in order). `0` holds nothing. A debrid plan caps active torrents: set this at or under that cap |
 | `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
+| `WEEKLY_SUMMARY` | `on` | `on` = every Sunday at 09:00 a summary of the week (sent, refused, replaced, the worst indexers) goes to the event log and `WEBHOOK_URL` |
 | `ARTICLE_CHECK` | `off` | Before a held NZB is sent, look up a sample of its posts on the news server (`NNTP_HOST`, one connection). `reject` refuses a release whose sample is a quarter or more gone, and the app grabs another; `warn` only notes it |
 | `BACKLOG_AUTO` | `off` | `safe` = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically |
 | `SPEED_ALERT_MIN` | `15` | Minutes SABnzbd must stay under `SPEED_ALERT_MBS` before the alert |

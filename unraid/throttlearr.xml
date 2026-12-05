@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.14.0)
+- Weekly summary (WEEKLY_SUMMARY, on): every Sunday at 09:00, the week in one message (sent, refused, replaced, worst indexers, backlog) in the event log and to WEBHOOK_URL.
 ### 2026-12-05 (0.13.0)
 - Article check (ARTICLE_CHECK, off by default): before a held NZB is sent, a sample of its posts is looked up on the news server (NNTP_HOST and login, one connection). A release mostly gone from the server is refused and the app grabs another.
 ### 2026-12-05 (0.12.0)
@@ -367,6 +369,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Article check" Target="ARTICLE_CHECK" Default="off" Mode=""
           Description="Before a held NZB is sent, look up a sample of its posts on the news server (NNTP_HOST, one connection). reject refuses a release whose sample is a quarter or more gone, and the app grabs another; warn only notes it"
           Type="Variable" Display="advanced" Required="false" Mask="false">off</Config>
+
+  <Config Name="Weekly summary" Target="WEEKLY_SUMMARY" Default="on" Mode=""
+          Description="on = every Sunday at 09:00 a summary of the week (sent, refused, replaced, the worst indexers) goes to the event log and WEBHOOK_URL"
+          Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
 
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."
