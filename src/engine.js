@@ -4,6 +4,7 @@ import { statfsSync } from "node:fs";
 import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
+import { Seerr, grabKeys } from "./seerr.js";
 import { judgeRelease, targetFromRecord, langNames } from "./namecheck.js";
 import { appsFromConfig, findGrab, searchFor, searchReleases, pickRelease, grabRelease } from "./apps.js";
 
@@ -67,6 +68,12 @@ export class Engine {
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
     this.timer = null;
     this.measured = null; // {state, paused, at}: the last reading, reused for MEASURE_CACHE_MS by add()
+    this.seerr = cfg.seerrUrl ? new Seerr({ url: cfg.seerrUrl, key: cfg.seerrKey, fetchFn: (...a) => this.fetchFn(...a), log }) : null;
+  }
+
+  /** Was this held job requested in Seerr (from the last list read)? */
+  requested(j) {
+    return Boolean(this.seerr?.has(j.media_keys));
   }
 
   // ---- runtime switches (set from the web page, kept across restarts) -------------------------------------------
@@ -478,6 +485,8 @@ export class Engine {
         this.store.update(j.id, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
         continue;
       }
+      const keys = grabKeys(grab);
+      if (keys) this.store.update(j.id, { media_keys: keys });
       if (this.#dropSuperseded(j, found)) continue;
       const target = targetFromRecord(grab);
       const verdict = sizeVerdict(j, grab, cfg.sizeCheck) ?? judgeRelease(j.name, target, { language: cfg.languageCheck });
@@ -565,6 +574,7 @@ export class Engine {
     await this.checkNames().catch((err) => this.log("name-check", err.message));
     this.replaceRefused().catch((err) => this.log("replace", err.message));
     await this.watchStuck().catch((err) => this.log("stuck", err.message));
+    await this.seerr?.refresh();
     return this.#serial(async () => {
       const now = Date.now();
       if (this.cfg.maxHeldMs > 0) {
@@ -601,8 +611,8 @@ export class Engine {
         const waitName = this.cfg.nameCheck === "reject" && appsFromConfig(this.cfg).length > 0;
         const ready = waitName ? held.filter((j) => (j.name_check !== null && !j.name_check.startsWith("warn")) || (j.name_check === null && j.name_tries >= NAME_TRIES)) : held;
         for (const j of held) if (!ready.includes(j)) setReason(j, "Waiting for the name check");
-        const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
-        const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now() });
+        const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, requested: this.requested(j), priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
+        const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now(), fairShare: this.cfg.fairShare });
         const byId = new Map(held.map((j) => [j.id, j]));
         for (const [id, reason] of waiting) setReason(byId.get(id), reason);
         for (const s of selected) {

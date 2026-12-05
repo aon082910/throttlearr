@@ -63,9 +63,37 @@ export function afterSend(state, size, cat = null) {
   return { ...state, active: state.active + 1, bytesLeft: (state.bytesLeft ?? 0) + (size > 0 ? size : 0), addsLastHour: state.addsLastHour + 1, byCat };
 }
 
-/** Release order: manual boost first, then SABnzbd priority, then oldest first. */
+/** Release order: manual boost first, then requested in Seerr, then SABnzbd priority, then oldest first. */
 export function releaseOrder(a, b) {
-  return b.boost - a.boost || b.priority - a.priority || a.heldAt - b.heldAt;
+  return b.boost - a.boost || (b.requested ? 1 : 0) - (a.requested ? 1 : 0) || b.priority - a.priority || a.heldAt - b.heldAt;
+}
+
+const tier = (j) => `${j.boost}|${j.requested ? 1 : 0}|${j.priority}`;
+
+/**
+ * Held jobs in the order they will be sent. fairShare: among jobs of the same boost, request and priority, the
+ * categories take turns (one movie, one tv, one movie, ...), each category oldest first, so a big backlog in one
+ * category does not hold up the others. The category whose oldest job waits longest goes first.
+ */
+export function orderHeld(list, { fairShare = false } = {}) {
+  const sorted = [...list].sort(releaseOrder);
+  if (!fairShare) return sorted;
+  const out = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j < sorted.length && tier(sorted[j]) === tier(sorted[i])) j++;
+    const byCat = new Map();
+    for (const x of sorted.slice(i, j)) {
+      const k = catKey(x.cat) ?? "";
+      if (!byCat.has(k)) byCat.set(k, []);
+      byCat.get(k).push(x);
+    }
+    const lines = [...byCat.values()];
+    const longest = Math.max(...lines.map((l) => l.length));
+    for (let n = 0; n < longest; n++) for (const l of lines) if (n < l.length) out.push(l[n]);
+    i = j;
+  }
+  return out;
 }
 
 /**
@@ -73,8 +101,8 @@ export function releaseOrder(a, b) {
  * wait for the same reason, and skipping a big job for a small one would starve it. A full category only holds back
  * its own jobs; the pass goes on with the others.
  */
-export function selectReleases(held, { limits, state, now }) {
-  const sorted = [...held].sort(releaseOrder);
+export function selectReleases(held, { limits, state, now, fairShare = false }) {
+  const sorted = orderHeld(held, { fairShare });
   const selected = [];
   const waiting = new Map();
   let s = state;

@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -53,6 +53,7 @@ export function editableValues(cfg) {
     ALERT_HELD: n(cfg.alertHeld),
     NAME_CHECK: cfg.nameCheck,
     LANGUAGE_CHECK: cfg.languageCheck ? "on" : "off",
+    FAIR_SHARE: cfg.fairShare ? "on" : "off",
     SIZE_CHECK: cfg.sizeCheck,
     STUCK_HOURS: String(cfg.stuckHours),
     DROP_SUPERSEDED: cfg.dropSuperseded ? "on" : "off",
@@ -98,8 +99,13 @@ export function loadConfig(env = process.env) {
   // A second download client for when the first cannot be reached (failover.js). Empty: no failover.
   const failoverUrl = (env.FAILOVER_URL ?? "").trim().replace(/\/+$/, "");
   if (failoverUrl && !/^https?:\/\//i.test(failoverUrl)) throw new Error("FAILOVER_URL must start with http:// or https://");
+  // Seerr (Overseerr, Jellyseerr): jobs for requested titles are sent first. Empty: off.
+  const seerrUrl = (env.SEERR_URL ?? "").trim().replace(/\/+$/, "");
+  if (seerrUrl && !/^https?:\/\//i.test(seerrUrl)) throw new Error("SEERR_URL must start with http:// or https://");
   const cfg = {
     port: num("PORT", 8085),
+    seerrUrl,
+    seerrKey: env.SEERR_API_KEY ?? "",
     configDir: env.CONFIG_DIR ?? "/config",
     upstreamUrl,
     upstreamKey: env.UPSTREAM_API_KEY ?? "",
@@ -154,6 +160,8 @@ export function loadConfig(env = process.env) {
     // Language check (movies and TV, with NAME_CHECK warn or reject): a held grab passes when the app reads English or
     // the title's original language in its name ("GERMAN.DL" = German + English passes; "GERMAN" alone does not).
     languageCheck: oneOf("LANGUAGE_CHECK", ["on", "off"], "on") === "on",
+    // `on` = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others
+    fairShare: oneOf("FAIR_SHARE", ["on", "off"], "on") === "on",
     // With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (`reject`, replaced like other refusals) or noted (`warn`). Real grabs hold 83-100% (the rest is repair data)
     sizeCheck: oneOf("SIZE_CHECK", ["off","warn","reject"], "reject"),
     // A job sent to SABnzbd with no progress for this many hours, while SABnzbd downloaded at least 1 GB of other jobs meanwhile, is deleted there and reported failed to the app (it blocklists it and searches again). `0` = off
@@ -173,7 +181,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

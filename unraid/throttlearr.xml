@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.11.0)
+- Requests first: with SEERR_URL and SEERR_API_KEY, held jobs for titles requested in Overseerr or Jellyseerr are sent before the rest.
+- Fair share (FAIR_SHARE, on): among held jobs of the same priority, the categories take turns.
 ### 2026-12-05 (0.10.0)
 - Indexer report on the web page: grabs, failures and refusals per indexer and release group over the last 30 days of the apps' history, worst first.
 ### 2026-12-05 (0.9.1)
@@ -188,6 +191,14 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Description="How long the first client must be unreachable before new jobs go to the second."
           Type="Variable" Display="advanced" Required="false" Mask="false">5</Config>
 
+  <Config Name="Seerr URL" Target="SEERR_URL" Default="" Mode=""
+          Description="Optional: Overseerr or Jellyseerr, for example http://seerr:5055. Held jobs for requested titles are sent first. Empty = off."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Seerr API key" Target="SEERR_API_KEY" Default="" Mode=""
+          Description="Seerr's API key (Settings, General, API Key)."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
   <Config Name="Max jobs in SABnzbd" Target="MAX_ACTIVE" Default="3" Mode=""
           Description="Most jobs SABnzbd may hold at once, counting jobs Throttlearr did not add. 0 = no limit."
           Type="Variable" Display="always" Required="false" Mask="false">3</Config>
@@ -308,6 +319,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Size check" Target="SIZE_CHECK" Default="reject" Mode=""
           Description="With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (reject, replaced like other refusals) or noted (warn). Real grabs hold 83-100% (the rest is repair data)"
           Type="Variable" Display="advanced" Required="false" Mask="false">reject</Config>
+
+  <Config Name="Fair share between categories" Target="FAIR_SHARE" Default="on" Mode=""
+          Description="on = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others"
+          Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
 
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."

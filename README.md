@@ -34,6 +34,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `UPSTREAM_TYPE` | `sabnzbd` | `nzbget` puts NZBGet behind Throttlearr instead (the apps still add a *SABnzbd* client pointing at Throttlearr). NZBGet logs in with `UPSTREAM_USER` and `UPSTREAM_PASSWORD`; no API key needed |
 | `FAILOVER_URL` | off | A second download client. When the first has been unreachable for `FAILOVER_AFTER_MIN` (default 5) minutes, new jobs go to this one; its jobs show in the same queue and history |
 | `FAILOVER_TYPE`, `FAILOVER_API_KEY`, `FAILOVER_USER`, `FAILOVER_PASSWORD` | `sabnzbd` | Type and login of the second client, as for the first |
+| `SEERR_URL`, `SEERR_API_KEY` | off | Seerr (Overseerr, Jellyseerr): held jobs for titles someone requested there go first. Needs the apps set, to know what each job is for |
 | `MAX_ACTIVE` | `3` | Most jobs SABnzbd may hold at once |
 | `COUNT_MODE` | `all` | `own` = count only jobs sent through Throttlearr (use when SABnzbd already has a backlog) |
 | `SEND_PRIORITY` | app's | `high` makes Throttlearr's jobs download before a backlog (use with `COUNT_MODE=own`) |
@@ -51,6 +52,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `TORRENT_MAX_ACTIVE` | `0` | Torrents still downloading in the torrent client before new ones are held (as queued, in order). `0` holds nothing. A debrid plan caps active torrents: set this at or under that cap |
 | `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
+| `FAIR_SHARE` | `on` | `on` = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others |
 | `SIZE_CHECK` | `reject` | With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (`reject`, replaced like other refusals) or noted (`warn`). Real grabs hold 83-100% (the rest is repair data) |
 | `STUCK_HOURS` | `0` | A job sent to SABnzbd with no progress for this many hours, while SABnzbd downloaded at least 1 GB of other jobs meanwhile, is deleted there and reported failed to the app (it blocklists it and searches again). `0` = off |
 | `DROP_SUPERSEDED` | `on` | `on`: when the app grabs the same movie or episode again while an older grab of it is still held here (the app picked a better release), the older one is dropped. Needs the app set (name check lookup) |
@@ -63,6 +65,13 @@ The name check reads the "grabbed" record Radarr keeps for each held job and com
 When a grab is refused (NZB checks or name check) and the app that grabbed it is set, Throttlearr keeps the refused job (it is never sent) and asks that app for its own search results for the same movie, episode, season or album. The first release the app accepts, that is usenet, is not a name refused before, and passes the name check, is grabbed through the app, so the app tracks and imports it as usual. Only then is the refused job reported failed, so the app blocklists it. At most 3 replacements a day per movie, episode, season or album. If no app knows the grab or nothing passes, the refused job is reported failed as before and the app's own "redownload failed" search takes over.
 
 The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
+
+## Send order
+
+Held jobs go out in this order: a manual **Move up** first, then titles requested in Seerr (`SEERR_URL`), then the
+priority the app gave the grab, then the oldest. New releases already go first through the apps' own setting: in
+Radarr and Sonarr, the SABnzbd client's "Recent Priority" (High) and "Older Priority" (Low). With `FAIR_SHARE=on`
+(the default) the categories take turns among jobs of the same priority, so a big TV backlog does not hold up movies.
 
 ## Indexer report
 

@@ -18,6 +18,8 @@ services:
       # FAILOVER_TYPE: "sabnzbd"
       # FAILOVER_API_KEY: "..."                # or FAILOVER_USER / FAILOVER_PASSWORD for NZBGet
       # FAILOVER_AFTER_MIN: "5"
+      # SEERR_URL: "http://seerr:5055"        # requested titles go first
+      # SEERR_API_KEY: "..."
       MAX_ACTIVE: "3"                          # jobs allowed in SABnzbd at once (0 = no limit)
       # COUNT_MODE: "own"                      # count only jobs sent through Throttlearr
       # MAX_ACTIVE_GB: "200"                   # total left to download
@@ -37,6 +39,7 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # FAIR_SHARE: "on"                      # categories take turns among jobs of equal priority
       # SIZE_CHECK: "reject"                  # NZB under half the listed size (off, warn, reject)
       # STUCK_HOURS: "0"                      # fail a sent job stuck this long (0 = off)
       # DROP_SUPERSEDED: "on"                 # drop a held grab the app grabbed again

@@ -1,4 +1,4 @@
-import { releaseOrder } from "./rules.js";
+import { orderHeld } from "./rules.js";
 // The front door: what Sonarr, Radarr and friends see. It speaks the SABnzbd API (GET/POST /api?mode=...).
 // Only the calls the apps really use are implemented; a short list of read-only calls is passed to the real SABnzbd.
 //
@@ -93,11 +93,10 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     const real = await upstream.queue(paging);
     const slots = (real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
     // Held jobs in the order they will be released; the label tells the app (and anyone reading SABnzbd's API) the place.
-    const heldRows = store
-      .inState("held")
-      .map((j) => ({ ...j, boost: j.boost ?? 0, heldAt: j.held_at, priority: j.priority === -100 ? 0 : j.priority, rawPriority: j.priority }))
-      .sort(releaseOrder)
-      .map((j, i) => ({ ...j, priority: j.rawPriority, position: i + 1 }));
+    const heldRows = orderHeld(
+      store.inState("held").map((j) => ({ ...j, boost: j.boost ?? 0, requested: engine.requested(j), heldAt: j.held_at, priority: j.priority === -100 ? 0 : j.priority, rawPriority: j.priority })),
+      { fairShare: cfg.fairShare },
+    ).map((j, i) => ({ ...j, priority: j.rawPriority, position: i + 1 }));
     const heldMatch = heldRows.filter(matches(q));
     // One list: the client's matching jobs, then the held ones. A page is a window on that list, so every job is on
     // exactly one page and the counts are the same whichever page is asked for.

@@ -90,3 +90,21 @@ test("a client far over the limit with COUNT_MODE=all says why (found live: 11,7
   assert.equal(admit({ limits, state: st(20), size: 1, now: new Date() }).reason, "Download client has 20 of 20 jobs");
   assert.equal(admit({ limits: { ...limits, countMode: "own" }, state: st(500), size: 1, now: new Date() }).reason, "Download client has 500 of 20 jobs");
 });
+
+test("fair share: same priority, the categories take turns, each oldest first", async () => {
+  const { orderHeld } = await import("../src/rules.js");
+  const j = (id, cat, heldAt, extra = {}) => ({ id, cat, heldAt, boost: 0, priority: -1, ...extra });
+  const held = [j("tv1", "tv", 1), j("tv2", "tv", 2), j("tv3", "tv", 3), j("mv1", "movies", 4), j("mv2", "movies", 5), j("new", "tv", 9, { priority: 1 })];
+  assert.deepEqual(orderHeld(held).map((x) => x.id), ["new", "tv1", "tv2", "tv3", "mv1", "mv2"], "off: priority, then oldest");
+  assert.deepEqual(orderHeld(held, { fairShare: true }).map((x) => x.id), ["new", "tv1", "mv1", "tv2", "mv2", "tv3"], "on: turns within a priority");
+});
+
+test("a Seerr request goes ahead of priority, after a manual boost", async () => {
+  const { orderHeld } = await import("../src/rules.js");
+  const held = [
+    { id: "high", cat: "tv", heldAt: 1, boost: 0, priority: 1 },
+    { id: "asked", cat: "movies", heldAt: 5, boost: 0, priority: -1, requested: true },
+    { id: "boosted", cat: "tv", heldAt: 9, boost: 1, priority: -1 },
+  ];
+  assert.deepEqual(orderHeld(held, { fairShare: true }).map((x) => x.id), ["boosted", "asked", "high"]);
+});

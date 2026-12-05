@@ -54,6 +54,8 @@ export class Store {
     }
     // 0.7.1: what a job was grabbed for ("radarr:movie:12"), from the name check lookup, to find a newer grab of it.
     if (!cols.includes("target_key")) this.db.exec("ALTER TABLE jobs ADD COLUMN target_key TEXT");
+    // 0.11.0: the TMDB/TVDB ids of what a job was grabbed for ("movie:tmdb:12 ..."), to match Seerr requests.
+    if (!cols.includes("media_keys")) this.db.exec("ALTER TABLE jobs ADD COLUMN media_keys TEXT");
     this.db.exec("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)"); // 0.8.1: the 24-hour counts on every page read
     // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
     // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.

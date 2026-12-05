@@ -7,7 +7,7 @@ import { createSabHandler } from "./sab.js";
 import { createQbitHandler, QbitUpstream } from "./qbit.js";
 import { TorrentGate } from "./torrentgate.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
-import { releaseOrder } from "./rules.js";
+import { orderHeld } from "./rules.js";
 import { Backlog } from "./backlog.js";
 import { IndexerReport } from "./report.js";
 import { appsFromConfig } from "./apps.js";
@@ -105,10 +105,11 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       alerts: Boolean(cfg.webhookUrl),
       upstream: { url: cfg.upstreamUrl, ...engine.last },
       // In the order they will be released, so the position shown is the real place in line.
-      held: store.inState("held")
-        .map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority === -100 ? 0 : j.priority, boost: j.boost, heldAt: j.held_at, since: j.held_at, reason: j.reason, nameCheck: j.name_check?.startsWith("warn") ? j.name_check.slice(6) : null }))
-        .sort(releaseOrder)
-        .map((j, i) => ({ ...j, position: i + 1 })),
+      held: orderHeld(
+        store.inState("held").map((j) => ({ id: j.id, name: j.name, cat: j.cat, size: j.size, priority: j.priority === -100 ? 0 : j.priority, boost: j.boost, requested: engine.requested(j), heldAt: j.held_at, since: j.held_at, reason: j.reason, nameCheck: j.name_check?.startsWith("warn") ? j.name_check.slice(6) : null })),
+        { fairShare: cfg.fairShare },
+      ).map((j, i) => ({ ...j, position: i + 1 })),
+      seerr: engine.seerr?.status() ?? null,
       countMode: cfg.countMode,
       rejected: store.inState("rejected", "expired").slice(-20).reverse().map((j) => ({ id: j.id, name: j.name, reason: j.reason, at: j.created })),
       // The torrent front (null when TORRENT_UPSTREAM_URL is not set): held torrents in line, and recent refusals.

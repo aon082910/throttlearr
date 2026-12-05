@@ -62,6 +62,7 @@
       <button id="b-release">Release selected</button><button id="b-boost">Move up selected</button><button id="b-remove">Remove selected</button>
       <span class="ev" id="selN"></span>
     </div>
+    <div class="ev" id="seerrInfo"></div>
     <div id="held"></div>
     <div class="row" id="pager"></div>
   </div>
@@ -128,6 +129,7 @@ const FIELDS = [
   ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],
   ["NAME_CHECK", "Name and language check through the apps (off, warn, reject)"],
   ["LANGUAGE_CHECK", "Language check: English or the original language (on, off)"],
+  ["FAIR_SHARE", "Fair share: categories take turns among jobs of the same priority (on, off)"],
   ["SIZE_CHECK", "Size check: NZB holds under half the size the indexer listed (off, warn, reject)"],
   ["STUCK_HOURS", "Fail a sent job with no progress for this many hours (0 = off)"],
   ["DROP_SUPERSEDED", "Drop a held grab when the app grabs the same movie or episode again (on, off)"],
@@ -191,6 +193,7 @@ function render(s) {
   else { const t = el("table"); for (const j of s.rejected) { const r = el("tr"); r.append(el("td", j.name, "n"), el("td", j.reason || "")); t.append(r); } rej.replaceChildren(t); }
   renderTorrents(s.torrents);
   renderBacklog(s.backlog);
+  $("seerrInfo").textContent = s.seerr ? "Seerr: " + s.seerr.requests + " open requests" + (s.seerr.at ? ", read " + new Date(s.seerr.at).toLocaleTimeString() : "") + (s.seerr.error ? ". Error: " + s.seerr.error : "") + ". Requested titles go first." : "";
   $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
 }
 const BL = { orphan: ["No app tracks it", "Deleted in SABnzbd: no app would import it."], language: ["No English or original language", "Removed through the app and blocklisted. No new search is started."], badName: ["Name is for another title or year", "Look first: a title in another language with the right year can be the same film. Removed through the app and blocklisted."], duplicate: ["Same movie or episode as another job", "Removed through the app (not blocklisted); the job furthest along is kept."], haveFile: ["App already has a file", "May be an upgrade the app wants. Removed through the app (not blocklisted)."] };
@@ -292,7 +295,7 @@ function renderHeld(s) {
     const r = el("tr"); const cb = el("input"); cb.type = "checkbox"; cb.checked = selected.has(j.id);
     cb.onchange = () => { cb.checked ? selected.add(j.id) : selected.delete(j.id); $("selN").textContent = selected.size ? selected.size + " selected" : ""; };
     const c0 = el("td", undefined, "c"); c0.append(cb);
-    r.append(c0, el("td", String(j.position), "pos"), el("td", j.name, "n"), el("td", j.cat || "*"), el("td", (PRIO[String(j.priority)] || "Normal") + (j.boost ? " +" + j.boost : "")), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
+    r.append(c0, el("td", String(j.position), "pos"), el("td", j.name, "n"), el("td", j.cat || "*"), el("td", (PRIO[String(j.priority)] || "Normal") + (j.boost ? " +" + j.boost : "") + (j.requested ? ", requested" : "")), el("td", fmtGB(j.size)), el("td", ago(j.since, s.serverTime)), el("td", j.reason || ""));
     if (j.nameCheck) { const w = el("div", "Name check: " + j.nameCheck, "warn"); r.lastChild.append(w); }
     const a = el("td"); const rel = el("button", "Release now"); rel.onclick = () => post(`/_/jobs/${j.id}/release`);
     const bo = el("button", "Move up"); bo.onclick = () => post(`/_/jobs/${j.id}/boost`);
