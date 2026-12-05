@@ -301,3 +301,24 @@ test("0.7.1: a held grab is dropped when the app grabs the same movie again (new
   assert.equal(g.store.get(a).state, "held");
   assert.equal(g.store.get(b).state, "held");
 });
+
+test("0.7.1: SIZE_CHECK refuses an NZB holding under half the size the indexer listed; a normal one passes", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { NAME_CHECK: "reject" });
+  t.after(async () => { await g.close(); await fake.close(); });
+  g.engine.setFlag("paused", true);
+  const listed = new Map();
+  g.engine.fetchFn = async (url) => {
+    const id = new URL(url).searchParams.get("downloadId");
+    const size = listed.get(id);
+    return { ok: true, status: 200, json: async () => ({ records: size ? [{ eventType: "grabbed", downloadId: id, movieId: 1, movie: { title: "Heat", year: 1995 }, data: { size: String(size) } }] : [] }) };
+  };
+  const small = await g.add("Heat.1995.1080p.BluRay-SMALL");
+  const fine = await g.add("Heat.1995.1080p.BluRay-FINE");
+  listed.set(small, 4e9).set(fine, 1.7e9); // makeNzb holds 1.5 GB
+  g.cfg.dropSuperseded = false;
+  await g.engine.tick();
+  assert.equal(g.store.get(small).state, "rejected");
+  assert.match(g.store.get(small).reason, /Size: the NZB holds 1\.50 GB of the 4\.00 GB the indexer listed/);
+  assert.equal(g.store.get(fine).name_check, "ok");
+});

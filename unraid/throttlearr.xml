@@ -32,6 +32,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.8.0)
+- DROP_SUPERSEDED=on: when the app grabs the same movie or episode again while an older grab of it is still held, the older one is dropped (the app picked a better release).
+- SIZE_CHECK=reject: a held grab whose NZB holds less than half the size the indexer listed (an incomplete NZB) is refused and replaced. Real grabs hold 83-100%.
+- STUCK_HOURS (default 0 = off): a sent job with no progress for that long, while SABnzbd downloaded at least 1 GB of other jobs, is deleted there and reported failed so the app searches again.
 ### 2026-12-05 (0.7.0)
 - New: SABnzbd backlog scan on the web page. Finds jobs no app tracks, jobs the language or name check refuses, duplicates of the same movie or episode, and items the app already has. Nothing is removed until you press a kind's Remove button.
 - Language check: a MULTi or DL release counts as having the original language too (French "MULTi.VF2" of an English film passes). "WEB-DL" no longer counts as a dual language tag.
@@ -254,6 +258,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Stuck job hours" Target="STUCK_HOURS" Default="0" Mode=""
           Description="A job sent to SABnzbd with no progress for this many hours, while SABnzbd downloaded at least 1 GB of other jobs meanwhile, is deleted there and reported failed to the app (it blocklists it and searches again). 0 = off"
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+
+  <Config Name="Size check" Target="SIZE_CHECK" Default="reject" Mode=""
+          Description="With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (reject, replaced like other refusals) or noted (warn). Real grabs hold 83-100% (the rest is repair data)"
+          Type="Variable" Display="advanced" Required="false" Mask="false">reject</Config>
 
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."

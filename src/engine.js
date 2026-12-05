@@ -19,7 +19,8 @@ const REPLACE_PER_DAY = 3; // replacements per movie / episode / season / album 
 const REPLACE_BATCH = 3; // app searches per pass (each takes 20-60 s)
 const EMPTY_WAIT_MS = 6 * HOUR;
 const STUCK_EVERY_MS = 10 * 60_000; // how often sent jobs are looked at for progress (STUCK_HOURS)
-const STUCK_QUEUE_MB = 1000; // SABnzbd must have downloaded this much meanwhile, or nothing is called stuck // a target whose search found nothing that passes is not searched again for this long
+const STUCK_QUEUE_MB = 1000;
+const SIZE_MIN_SHARE = 0.5; // an NZB holding less than this share of the size the indexer listed is incomplete // SABnzbd must have downloaded this much meanwhile, or nothing is called stuck // a target whose search found nothing that passes is not searched again for this long
 
 /** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
 async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
@@ -47,6 +48,13 @@ function diskFree(path) {
   } catch {
     return null; // unknown never blocks
   }
+}
+
+/** SIZE_CHECK: the NZB's payload against the size the indexer listed (the app keeps it in the grab record). */
+function sizeVerdict(j, rec, mode) {
+  const listed = Number(rec?.data?.size) || 0;
+  if (mode === "off" || !listed || !(j.size > 0) || j.size >= listed * SIZE_MIN_SHARE) return null;
+  return { kind: "size", reason: `Size: the NZB holds ${(j.size / 1e9).toFixed(2)} GB of the ${(listed / 1e9).toFixed(2)} GB the indexer listed (incomplete)` };
 }
 
 export class Engine {
@@ -471,15 +479,15 @@ export class Engine {
       }
       if (this.#dropSuperseded(j, found)) continue;
       const target = targetFromRecord(grab);
-      const verdict = judgeRelease(j.name, target, { language: cfg.languageCheck });
+      const verdict = sizeVerdict(j, grab, cfg.sizeCheck) ?? judgeRelease(j.name, target, { language: cfg.languageCheck });
       if (!verdict) {
         this.store.update(j.id, { name_check: "ok", name_tries: j.name_tries + 1 });
         continue;
       }
-      if (cfg.nameCheck === "reject") {
+      if ((verdict.kind === "size" ? cfg.sizeCheck : cfg.nameCheck) === "reject") {
         this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_target: JSON.stringify(target) });
         this.counters.nameMismatch++;
-        this.#refuseHeld(j, `Name check: ${verdict.reason}`);
+        this.#refuseHeld(j, verdict.kind === "size" ? verdict.reason : `Name check: ${verdict.reason}`);
       } else {
         this.store.update(j.id, { name_check: `warn: ${verdict.reason}`, name_tries: j.name_tries + 1, name_target: JSON.stringify(target) });
         this.store.event(j.id, "name-check", `${j.name}: ${verdict.reason}`);
