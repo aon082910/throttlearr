@@ -31,6 +31,9 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | Variable | Default | What it does |
 |---|---|---|
 | `UPSTREAM_URL`, `UPSTREAM_API_KEY` | required | Your real SABnzbd |
+| `UPSTREAM_TYPE` | `sabnzbd` | `nzbget` puts NZBGet behind Throttlearr instead (the apps still add a *SABnzbd* client pointing at Throttlearr). NZBGet logs in with `UPSTREAM_USER` and `UPSTREAM_PASSWORD`; no API key needed |
+| `FAILOVER_URL` | off | A second download client. When the first has been unreachable for `FAILOVER_AFTER_MIN` (default 5) minutes, new jobs go to this one; its jobs show in the same queue and history |
+| `FAILOVER_TYPE`, `FAILOVER_API_KEY`, `FAILOVER_USER`, `FAILOVER_PASSWORD` | `sabnzbd` | Type and login of the second client, as for the first |
 | `MAX_ACTIVE` | `3` | Most jobs SABnzbd may hold at once |
 | `COUNT_MODE` | `all` | `own` = count only jobs sent through Throttlearr (use when SABnzbd already has a backlog) |
 | `SEND_PRIORITY` | app's | `high` makes Throttlearr's jobs download before a backlog (use with `COUNT_MODE=own`) |

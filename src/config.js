@@ -95,11 +95,24 @@ export function loadConfig(env = process.env) {
   // The torrent client behind the qBittorrent front (/api/v2). Empty: no torrent front at all.
   const torrentUrl = (env.TORRENT_UPSTREAM_URL ?? "").trim().replace(/\/+$/, "");
   if (torrentUrl && !/^https?:\/\//i.test(torrentUrl)) throw new Error("TORRENT_UPSTREAM_URL must start with http:// or https://");
+  // A second download client for when the first cannot be reached (failover.js). Empty: no failover.
+  const failoverUrl = (env.FAILOVER_URL ?? "").trim().replace(/\/+$/, "");
+  if (failoverUrl && !/^https?:\/\//i.test(failoverUrl)) throw new Error("FAILOVER_URL must start with http:// or https://");
   const cfg = {
     port: num("PORT", 8085),
     configDir: env.CONFIG_DIR ?? "/config",
     upstreamUrl,
     upstreamKey: env.UPSTREAM_API_KEY ?? "",
+    // sabnzbd (API key) or nzbget (JSON-RPC with UPSTREAM_USER / UPSTREAM_PASSWORD, its ControlUsername/Password).
+    upstreamType: oneOf("UPSTREAM_TYPE", ["sabnzbd", "nzbget"], "sabnzbd"),
+    upstreamUser: env.UPSTREAM_USER ?? "",
+    upstreamPassword: env.UPSTREAM_PASSWORD ?? "",
+    failoverUrl,
+    failoverType: oneOf("FAILOVER_TYPE", ["sabnzbd", "nzbget"], "sabnzbd"),
+    failoverKey: env.FAILOVER_API_KEY ?? "",
+    failoverUser: env.FAILOVER_USER ?? "",
+    failoverPassword: env.FAILOVER_PASSWORD ?? "",
+    failoverAfterMs: num("FAILOVER_AFTER_MIN", 5) * 60_000,
     torrentUrl,
     torrentUser: env.TORRENT_UPSTREAM_USER ?? "",
     torrentPassword: env.TORRENT_UPSTREAM_PASSWORD ?? "",

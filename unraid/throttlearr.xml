@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.9.0)
+- NZBGet can be the download client (UPSTREAM_TYPE=nzbget, with UPSTREAM_USER and UPSTREAM_PASSWORD). The apps still add a SABnzbd client pointing at Throttlearr.
+- Failover: FAILOVER_URL names a second download client. When the first is unreachable for FAILOVER_AFTER_MIN minutes, new jobs go to the second.
 ### 2026-12-05 (0.8.1)
 - Torrents: a .torrent file with a program inside (or nothing to watch) is never sent; it is removed through the app and blocklisted.
 - Web page: the API key is shown only when you press Show. New "Last 24 h" tile: jobs sent, refused, replaced and superseded.
@@ -144,6 +147,42 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="SABnzbd API Key" Target="UPSTREAM_API_KEY" Default="" Mode=""
           Description="SABnzbd's API key (SABnzbd, Config, General, API Key)."
           Type="Variable" Display="always" Required="true" Mask="true"></Config>
+
+  <Config Name="Download client type" Target="UPSTREAM_TYPE" Default="sabnzbd|nzbget" Mode=""
+          Description="sabnzbd (default) or nzbget. With nzbget, set the URL above to NZBGet, leave the API key as any text, and fill in the NZBGet user and password."
+          Type="Variable" Display="advanced" Required="false" Mask="false">sabnzbd</Config>
+
+  <Config Name="NZBGet user" Target="UPSTREAM_USER" Default="" Mode=""
+          Description="NZBGet's ControlUsername (only with type nzbget)."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="NZBGet password" Target="UPSTREAM_PASSWORD" Default="" Mode=""
+          Description="NZBGet's ControlPassword (only with type nzbget)."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Failover client URL" Target="FAILOVER_URL" Default="" Mode=""
+          Description="Optional second download client. When the first is unreachable for the failover minutes, new jobs go here. Empty = off."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Failover client type" Target="FAILOVER_TYPE" Default="sabnzbd|nzbget" Mode=""
+          Description="sabnzbd or nzbget."
+          Type="Variable" Display="advanced" Required="false" Mask="false">sabnzbd</Config>
+
+  <Config Name="Failover API key" Target="FAILOVER_API_KEY" Default="" Mode=""
+          Description="API key of the second SABnzbd."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Failover user" Target="FAILOVER_USER" Default="" Mode=""
+          Description="User of the second client when it is NZBGet."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+
+  <Config Name="Failover password" Target="FAILOVER_PASSWORD" Default="" Mode=""
+          Description="Password of the second client when it is NZBGet."
+          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+
+  <Config Name="Failover after (minutes)" Target="FAILOVER_AFTER_MIN" Default="5" Mode=""
+          Description="How long the first client must be unreachable before new jobs go to the second."
+          Type="Variable" Display="advanced" Required="false" Mask="false">5</Config>
 
   <Config Name="Max jobs in SABnzbd" Target="MAX_ACTIVE" Default="3" Mode=""
           Description="Most jobs SABnzbd may hold at once, counting jobs Throttlearr did not add. 0 = no limit."

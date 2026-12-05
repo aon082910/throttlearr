@@ -13,6 +13,11 @@ services:
       PGID: "100"
       UPSTREAM_URL: "http://sabnzbd:8080"     # your real SABnzbd
       UPSTREAM_API_KEY: "put-sabnzbd-api-key-here"
+      # UPSTREAM_TYPE: "nzbget"                # NZBGet instead of SABnzbd (then UPSTREAM_USER / UPSTREAM_PASSWORD)
+      # FAILOVER_URL: "http://sabnzbd2:8080"   # second client when the first is down
+      # FAILOVER_TYPE: "sabnzbd"
+      # FAILOVER_API_KEY: "..."                # or FAILOVER_USER / FAILOVER_PASSWORD for NZBGet
+      # FAILOVER_AFTER_MIN: "5"
       MAX_ACTIVE: "3"                          # jobs allowed in SABnzbd at once (0 = no limit)
       # COUNT_MODE: "own"                      # count only jobs sent through Throttlearr
       # MAX_ACTIVE_GB: "200"                   # total left to download
