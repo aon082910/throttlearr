@@ -21,7 +21,8 @@ async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")) 
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
     base, engine, store, dir, cfg,
-    async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); },
+    closed: false,
+    async close() { if (this.closed) return; this.closed = true; engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); },
   };
 }
 
@@ -249,6 +250,15 @@ test("the web page is never open: no UI_PASSWORD means a generated login, and th
   const ok = await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).apiKey, "front");
+  // A password set later replaces the generated one for good: clearing it again makes a new one, not the old one.
+  const dir = g.dir;
+  await g.close();
+  const g2 = await boot(fake, { dir, env: { UI_PASSWORD: "mine" } });
+  assert.equal(g2.store.kvGet("uiPassword"), null);
+  await g2.close();
+  const g3 = await boot(fake, { dir });
+  t.after(() => g3.close());
+  assert.notEqual(g3.store.kvGet("uiPassword"), pw);
 });
 
 test("unknown modes are refused, not passed to the real SABnzbd", async (t) => {

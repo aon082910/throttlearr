@@ -104,7 +104,9 @@ export function nameVerdict(release, target) {
   // A release with a language tag often puts the translated title after the original one ("Andre Die kleine Robbe"
   // for Andre): the name starting with the whole title is enough there.
   const lang = LANG.test(String(release));
-  const translated = lang && parts.some((x) => { const g = normTitle(x); return [target.title, target.originalTitle].some((t) => { const f = t && normTitle(t); return f && f.length >= 4 && g.length > f.length && g.startsWith(f); }); });
+  // A one-word title is a common start ("Mary" in "Mary Poppins Returns"): there the year must be exactly the same.
+  const oneWordYear = (t) => String(t).trim().split(/\s+/).length > 1 || !p.year || !target.year || p.year === target.year;
+  const translated = lang && parts.some((x) => { const g = normTitle(x); return [target.title, target.originalTitle].some((t) => { const f = t && normTitle(t); return f && f.length >= 4 && g.length > f.length && g.startsWith(f) && (oneWordYear(t)); }); });
   const titleOk = same() || same({ dropNumbers: true }) || prefixed || translated;
   const yearOk = !p.year || !target.year || Math.abs(p.year - target.year) <= 1;
   const label = `${target.title}${target.year ? ` (${target.year})` : ""}`;
@@ -147,6 +149,7 @@ const ENGLISH_WORD = /^(?:english|eng|en)$/i;
 const SUB_WORD = /^(?:subs?|subbed|subtitles?|subtitled)$/i;
 function englishOnlySubs(release) {
   const w = String(release ?? "").split(/[.\s_()[\]-]+/).filter(Boolean);
+  if (w.some((x) => /^(?:dl|dual|multi)$/i.test(x))) return false; // dual or multi language: English audio is there
   const at = w.map((x, i) => (ENGLISH_WORD.test(x) ? i : -1)).filter((i) => i >= 0);
   return at.length > 0 && at.every((i) => SUB_WORD.test(w[i + 1] ?? ""));
 }

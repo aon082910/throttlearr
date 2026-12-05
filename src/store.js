@@ -58,6 +58,9 @@ export class Store {
     const r = this.db.prepare("SELECT v FROM kv WHERE k = ?").get(k);
     return r ? r.v : def;
   }
+  kvDelete(k) {
+    this.db.prepare("DELETE FROM kv WHERE k = ?").run(k);
+  }
   kvSet(k, v) {
     this.db.prepare("INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(k, String(v));
   }

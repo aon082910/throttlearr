@@ -100,7 +100,8 @@ test("a refused grab waits (not sent, not failed) until its app knows it; Sonarr
   await g.engine.replaceRefused(); // Sonarr has not written its history yet
   assert.equal(g.store.get(bad).replace_tries, 1);
   const other = await g.add("Other.Movie.2020.1080p.WEB");
-  assert.equal(fake.state.adds.length, 1, "a refused job does not hold back new grabs");
+  // A refused job does not hold back new grabs: this one waits only for its own name check.
+  assert.equal(g.store.get(other).reason, "Waiting for the name check");
   assert.ok(other);
   g.apps.grabs.set(bad, { app: "sonarr", records: [{ eventType: "grabbed", episodeId: 5, seriesId: 9, episode: { seasonNumber: 1 } }] });
   await g.engine.replaceRefused();

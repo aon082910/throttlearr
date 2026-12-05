@@ -230,3 +230,30 @@ test("reject mode refuses German-only movie and TV grabs, passes German DL, and 
   assert.equal(g.store.get(again).state, "rejected");
   assert.match(g.store.get(again).reason, /Language/);
 });
+
+test("review fixes: DL with English subs keeps English; one-word titles need the exact year; a bare record is not passed", () => {
+  const de = { title: "Film", year: 2020, lang: "English", langs: ["German", "English"] };
+  assert.equal(judgeRelease("Film.2020.German.DL.1080p.English.Subs", de), null, "DL: English audio is there");
+  assert.ok(nameVerdict("Mary.Poppins.Returns.2018.German.DL.1080p", { title: "Mary", year: 2019 }), "a one-word title needs the exact year");
+  assert.equal(nameVerdict("Andre.Die.kleine.Robbe.1994.German.DL.1080p", { title: "Andre", year: 1994 }), null);
+});
+
+test("reject mode holds a grab even with a free slot until it is checked, then releases it", async (t) => {
+  const fake = await startFakeSab();
+  const g = await boot(fake, { NAME_CHECK: "reject" });
+  t.after(async () => { await g.close(); await fake.close(); });
+  const good = await g.add("Gibby.2016.1080p.WEB-DL-NINJA");
+  const bare = await g.add("Primer.2004.1080p.BluRay");
+  assert.equal(g.store.get(good).reason, "Waiting for the name check");
+  assert.equal(fake.state.adds.length, 0, "not sent before the app has written its record");
+  g.engine.fetchFn = async (url) => {
+    const id = new URL(url).searchParams.get("downloadId");
+    const records = id === good ? [{ eventType: "grabbed", downloadId: id, movieId: 1, movie: { title: "Gibby", year: 2016 } }]
+      : [{ eventType: "grabbed", downloadId: id, movieId: 2 }]; // the movie itself left out: cannot be judged
+    return { ok: true, status: 200, json: async () => ({ records }) };
+  };
+  await g.engine.tick();
+  assert.equal(g.store.get(good).state, "released");
+  assert.equal(g.store.get(bare).name_check, null, "a record without its movie is a try, not ok");
+  assert.equal(g.store.get(bare).name_tries, 1);
+});

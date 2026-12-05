@@ -32,6 +32,12 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.4.1)
+- Fix: with NAME_CHECK=reject a new grab is held for its check even when a slot is free (the app writes its record only after the grab, so a grab sent at once was never checked). It goes out within seconds once checked; a Force grab still goes at once.
+- Language check: a dual or multi language release (DL, DUAL, MULTI) with English subtitles keeps English.
+- Name check: a translated title after a one-word title needs the exact year ("Mary Poppins Returns 2018 German DL" is not Mary 2019).
+- A history record that names a movie or series without carrying it counts as a try, never as a pass.
+- Setting UI_PASSWORD deletes the generated password, so clearing UI_PASSWORD later makes a new one.
 ### 2026-12-05 (0.4.0)
 - New: language check (LANGUAGE_CHECK=on, works with NAME_CHECK warn or reject). A held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name: GERMAN.DL (German + English) passes, GERMAN or ITA alone does not, and English that is only the subtitles ("Spanish.English.Subs") does not count. Replacements are picked the same way.
 - The name check now looks the grab up in every configured app (Sonarr and Whisparr for TV, Lidarr grabs pass at once), not only Radarr.
@@ -185,7 +191,7 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
   <Config Name="Name check" Target="NAME_CHECK" Default="warn" Mode=""
-          Description="warn = mark a held movie grab whose name does not match its movie (web page and alerts). reject = refuse it, so Radarr blocklists it and searches again. off = no check. Needs the Radarr URL and key."
+          Description="warn = mark a held movie grab whose name does not match its movie (web page and alerts). reject = refuse it, so Radarr blocklists it and searches again. off = no check. Needs the app URLs and keys (Radarr for movies; Sonarr and Whisparr for the language check on TV)."
           Type="Variable" Display="advanced" Required="false" Mask="false">warn</Config>
 
   <Config Name="Sonarr URL" Target="SONARR_URL" Default="" Mode=""

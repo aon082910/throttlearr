@@ -45,7 +45,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `SONARR_URL`, `LIDARR_URL`, `WHISPARR_URL` (each with `_API_KEY`) | none | Replacing refused grabs for that app |
 | `REPLACE_REFUSED` | `on` | A refused grab is replaced: the app that grabbed it is asked for its search results and the first release it accepts that Throttlearr would not refuse is grabbed through the app |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
-| `NAME_CHECK` | `warn` | `warn` marks a held grab whose name does not match the movie Radarr grabbed it for; `reject` refuses it (Radarr blocklists it and searches again); `off` |
+| `NAME_CHECK` | `warn` | `warn` marks a held grab whose name does not match the movie Radarr grabbed it for (or fails the language check); `reject` refuses it (Radarr blocklists it and searches again); `off` |
 | `PORT` | `8085` | Web page and API |
 | `PUID` / `PGID` | `99` / `100` | File ownership |
 

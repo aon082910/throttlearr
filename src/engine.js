@@ -8,6 +8,7 @@ import { judgeRelease, targetFromRecord, langNames } from "./namecheck.js";
 import { appsFromConfig, findGrab, searchFor, searchReleases, pickRelease, grabRelease } from "./apps.js";
 
 const HOUR = 3_600_000;
+const CHECK_SOON_MS = 5_000; // a grab held for the name check is looked up this soon (the app has written its record)
 const MEASURE_CACHE_MS = 5_000; // a burst of grabs (a season search) reuses one reading of the client
 const PAUSED_PAGE = "1000";
 const NAME_TRIES = 3; // lookups (one per tick) before a grab the app has no record of is let go unchecked
@@ -254,6 +255,13 @@ export class Engine {
           reason = "Download client unreachable"; // keep it safe here until the client is back
         }
       }
+      // NAME_CHECK=reject: the app writes its "grabbed" record only after this add returns, so a grab sent now could
+      // never be checked. It is held, and the next pass releases it once checked (a Force grab still goes at once).
+      const forced = this.cfg.bypassForce && job.priority === 2;
+      if (!reason && !flags.failOpen && !forced && this.cfg.nameCheck === "reject" && appsFromConfig(this.cfg).length > 0) {
+        reason = "Waiting for the name check";
+        setTimeout(() => this.kick(), CHECK_SOON_MS).unref?.();
+      }
       if (reason && flags.dryRun) {
         this.store.event(id, "dry-run", `Would hold "${job.name}": ${reason}`);
         reason = null;
@@ -451,7 +459,10 @@ export class Engine {
     for (const j of todo) {
       const found = await findGrab(apps, j.id, { fetchFn: this.fetchFn, log: this.log, timeoutMs: NAME_TIMEOUT_MS });
       const grab = found?.records[0] ?? null; // music (Lidarr) has no target: it passes at once
-      if (!grab) {
+      // A record that points at a movie or series without carrying it (the app ignored includeMovie/includeSeries)
+      // cannot be judged: it counts as a try, so it never passes unchecked.
+      const bare = grab && ((grab.movieId && !grab.movie) || ((grab.seriesId || grab.episodeId) && !grab.series && !grab.episode));
+      if (!grab || bare) {
         const tries = j.name_tries + 1;
         this.store.update(j.id, { name_tries: tries, ...(tries >= NAME_TRIES ? { name_check: "none" } : {}) });
         continue;
@@ -589,6 +600,7 @@ export class Engine {
   }
 
   kick() {
+    if (this.stopped) return;
     setImmediate(() => this.tick().catch(() => {}));
   }
   start() {
@@ -597,6 +609,7 @@ export class Engine {
     this.kick();
   }
   stop() {
+    this.stopped = true;
     clearInterval(this.timer);
   }
 }

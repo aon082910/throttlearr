@@ -53,6 +53,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   }
   // The web page shows the API key, so it is never open: with no UI_PASSWORD a random one is made once and kept in the database.
   const uiUser = cfg.uiUser || "admin";
+  // A password set in UI_PASSWORD replaces the generated one for good: the old one is deleted, so clearing
+  // UI_PASSWORD later makes a new password instead of bringing back one that may have been seen.
+  if (cfg.uiPassword) store.kvDelete("uiPassword");
   let uiPassword = cfg.uiPassword || store.kvGet("uiPassword");
   const uiGenerated = !cfg.uiPassword;
   if (!uiPassword) {
