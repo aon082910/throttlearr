@@ -9,6 +9,7 @@ import { TorrentGate } from "./torrentgate.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
 import { releaseOrder } from "./rules.js";
 import { Backlog } from "./backlog.js";
+import { IndexerReport } from "./report.js";
 import { appsFromConfig } from "./apps.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
@@ -71,6 +72,13 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   const qbUp = cfg.torrentUrl ? new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
   const torrentGate = qbUp ? new TorrentGate({ cfg, store, upstream: qbUp, log, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
   const backlog = new Backlog({ cfg, store, upstream, apps: () => appsFromConfig(cfg), fetchFn: (...a) => engine.fetchFn(...a), log });
+  const report = new IndexerReport({ apps: () => appsFromConfig(cfg), store, fetchFn: (...a) => engine.fetchFn(...a), log });
+  // A new report twice a day; the first a few minutes after start, so a restart does not load the apps at once.
+  const REPORT_EVERY_MS = 12 * 3_600_000;
+  const reportTimer = setInterval(() => report.refreshIfOld(REPORT_EVERY_MS), 3_600_000);
+  const reportFirst = setTimeout(() => report.refreshIfOld(REPORT_EVERY_MS), 5 * 60_000);
+  reportTimer.unref?.();
+  reportFirst.unref?.();
   const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 
   const send = (res, status, type, body) => {
@@ -202,6 +210,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       // Only on request (the page's Show button), not in every 5-second state read.
       if (path === "/_/apikey") return sendJson(res, { apiKey });
       if (path === "/_/backlog.json") return sendJson(res, backlog.last() ?? {});
+      if (path === "/_/report.json") return sendJson(res, { running: !!report.running, ...(report.last() ?? {}) });
       if (path === "/_/settings/export") {
         // The limits as a file, to keep or to load into another Throttlearr. No keys or passwords are in it.
         const body = JSON.stringify({ throttlearr: version, exportedAt: new Date().toISOString(), values: editableValues(cfg), saved: overrides }, null, 2);
@@ -238,6 +247,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
           store.event(null, "settings", body.reset ? "settings reset to the environment" : `settings saved: ${Object.keys(overrides).join(", ") || "same as the environment"}`);
           return sendJson(res, { ok: true, settings: { values: editableValues(cfg), saved: Object.keys(overrides) } });
         }
+        if (path === "/_/report/refresh") return sendJson(res, { ok: report.refresh() || !!report.running });
         if (path === "/_/backlog/scan") {
           backlog.scan();
           return sendJson(res, { ok: true });
@@ -261,7 +271,12 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   });
   server.torrentGate = torrentGate;
   server.backlog = backlog;
-  server.on("close", () => torrentGate?.stop());
+  server.report = report;
+  server.on("close", () => {
+    torrentGate?.stop();
+    clearInterval(reportTimer);
+    clearTimeout(reportFirst);
+  });
   server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
   return server;
 }

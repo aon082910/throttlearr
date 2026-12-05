@@ -83,6 +83,14 @@
   </div>
 
   <div class="card">
+    <h2>Indexers and release groups</h2>
+    <div class="ev">From the apps' own history of the last 30 days: grabs per indexer, how many failed in the download client, and how many Throttlearr refused (name, language, size, bad NZB). High "bad" shares are worth a lower priority or a block in Prowlarr. Read-only. <a href="/_/report.json">Full result (JSON)</a></div>
+    <div class="row" style="margin:8px 0"><button id="b-report">Refresh now</button> <span class="ev" id="rpInfo"></span></div>
+    <div id="rpIndexers"></div>
+    <div id="rpGroups"></div>
+  </div>
+
+  <div class="card">
     <h2>Refused by the checks</h2>
     <div id="rejected"></div>
   </div>
@@ -210,6 +218,30 @@ function renderBacklog(b) {
   $("blList").replaceChildren(el("div", "First " + list.length + " of " + b.counts[blShow] + ":", "ev"), lt);
 }
 $("b-scan").onclick = () => post("/_/backlog/scan");
+function reportTable(rows, title) {
+  if (!rows || !rows.length) return el("div");
+  const t = el("table");
+  const h = el("tr");
+  for (const c of [title, "Grabs", "Failed", "Refused", "Name", "Language", "Size", "Bad NZB", "Bad"]) h.append(el("th", c));
+  t.append(h);
+  for (const r of rows) {
+    const tr = el("tr");
+    tr.append(el("td", r.name, "n"), el("td", String(r.grabs)), el("td", String(r.failed)), el("td", String(r.refused)), el("td", String(r.kinds.name)), el("td", String(r.kinds.language)), el("td", String(r.kinds.size)), el("td", String(r.kinds.nzb)), el("td", r.bad + "%"));
+    t.append(tr);
+  }
+  return t;
+}
+async function loadReport() {
+  const r = await fetch("/_/report.json").then((x) => x.json()).catch(() => null);
+  if (!r) return;
+  $("b-report").disabled = r.running;
+  $("rpInfo").textContent = (r.running ? "Reading the apps' history (can take a few minutes)... " : "") + (r.at ? "Last report " + new Date(r.at).toLocaleString() + " (" + Math.round(r.took / 1000) + " s)" + (r.errors && r.errors.length ? ". Errors: " + r.errors.join("; ") : "") : r.running ? "" : "No report yet: the first runs a few minutes after start.");
+  $("rpIndexers").replaceChildren(reportTable(r.indexers, "Indexer"));
+  $("rpGroups").replaceChildren(...(r.groups && r.groups.length ? [el("div", "Release groups with 3 or more grabs and at least one bad one, worst first:", "ev"), reportTable(r.groups, "Group")] : []));
+}
+$("b-report").onclick = async () => { await post("/_/report/refresh"); loadReport(); };
+loadReport();
+setInterval(loadReport, 60_000);
 $("b-key").onclick = async () => {
   const k = $("key");
   if (k.textContent !== "hidden") { k.textContent = "hidden"; $("b-key").textContent = "Show"; return; }

@@ -114,6 +114,11 @@ export class Store {
     this.db.prepare(`UPDATE torrents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE hash = ?`).run(...keys.map((k) => fields[k]), hash);
   }
 
+  /** Jobs refused by Throttlearr's checks since a time (for the indexer report). */
+  refusedSince(ts) {
+    return this.db.prepare("SELECT id, refused FROM jobs WHERE refused IS NOT NULL AND created >= ?").all(ts);
+  }
+
   /** Events per kind since a time: {released: 40, rejected: 3, ...}. */
   eventCounts(since) {
     return Object.fromEntries(this.db.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY kind").all(since).map((r) => [r.kind, r.n]));

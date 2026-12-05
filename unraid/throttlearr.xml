@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.10.0)
+- Indexer report on the web page: grabs, failures and refusals per indexer and release group over the last 30 days of the apps' history, worst first.
 ### 2026-12-05 (0.9.1)
 - Failover: while the first client is down, its jobs no longer stop counting as sent (COUNT_MODE=own).
 ### 2026-12-05 (0.9.0)

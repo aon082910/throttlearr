@@ -64,6 +64,14 @@ When a grab is refused (NZB checks or name check) and the app that grabbed it is
 
 The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
 
+## Indexer report
+
+With the apps set (`RADARR_URL` and the like), the web page's **Indexers and release groups** card shows, for the
+last 30 days of the apps' own history, how many grabs each indexer and release group gave, how many failed in the
+download client, and how many Throttlearr refused (name, language, size, bad NZB). A high "bad" share is worth a
+lower indexer priority or a block in Prowlarr. It is read-only, runs a few minutes after start and then twice a day
+(**Refresh now** runs it at once), and the full result is at `/_/report.json`.
+
 ## SABnzbd backlog scan
 
 The web page's **SABnzbd backlog** card looks over every job in SABnzbd, also the ones that never went through
