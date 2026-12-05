@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "BACKLOG_AUTO", "SPEED_ALERT_MIN", "SPEED_ALERT_MBS", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "ARTICLE_CHECK", "BACKLOG_AUTO", "SPEED_ALERT_MIN", "SPEED_ALERT_MBS", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -53,6 +53,7 @@ export function editableValues(cfg) {
     ALERT_HELD: n(cfg.alertHeld),
     NAME_CHECK: cfg.nameCheck,
     LANGUAGE_CHECK: cfg.languageCheck ? "on" : "off",
+    ARTICLE_CHECK: cfg.articleCheck,
     BACKLOG_AUTO: cfg.backlogAuto,
     SPEED_ALERT_MIN: String(cfg.speedAlertMin),
     SPEED_ALERT_MBS: String(cfg.speedAlertMBs),
@@ -109,6 +110,13 @@ export function loadConfig(env = process.env) {
     port: num("PORT", 8085),
     seerrUrl,
     seerrKey: env.SEERR_API_KEY ?? "",
+    // The news server for the article check (ARTICLE_CHECK): one short connection at a time.
+    nntpHost: (env.NNTP_HOST ?? "").trim(),
+    nntpPort: num("NNTP_PORT", 563),
+    nntpSsl: oneOf("NNTP_SSL", ["on", "off"], "on") === "on",
+    nntpUser: env.NNTP_USER ?? "",
+    nntpPassword: env.NNTP_PASSWORD ?? "",
+    articleSample: Math.max(3, num("ARTICLE_SAMPLE", 20)),
     configDir: env.CONFIG_DIR ?? "/config",
     upstreamUrl,
     upstreamKey: env.UPSTREAM_API_KEY ?? "",
@@ -163,6 +171,8 @@ export function loadConfig(env = process.env) {
     // Language check (movies and TV, with NAME_CHECK warn or reject): a held grab passes when the app reads English or
     // the title's original language in its name ("GERMAN.DL" = German + English passes; "GERMAN" alone does not).
     languageCheck: oneOf("LANGUAGE_CHECK", ["on", "off"], "on") === "on",
+    // Before a held NZB is sent, look up a sample of its posts on the news server (`NNTP_HOST`, one connection). `reject` refuses a release whose sample is a quarter or more gone, and the app grabs another; `warn` only notes it
+    articleCheck: oneOf("ARTICLE_CHECK", ["off","warn","reject"], "off"),
     // `safe` = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically
     backlogAuto: oneOf("BACKLOG_AUTO", ["off","safe"], "off"),
     // Minutes SABnzbd must stay under `SPEED_ALERT_MBS` before the alert
@@ -190,7 +200,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "backlogAuto", "speedAlertMin", "speedAlertMBs", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "articleCheck", "backlogAuto", "speedAlertMin", "speedAlertMBs", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

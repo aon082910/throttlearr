@@ -34,6 +34,8 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `UPSTREAM_TYPE` | `sabnzbd` | `nzbget` puts NZBGet behind Throttlearr instead (the apps still add a *SABnzbd* client pointing at Throttlearr). NZBGet logs in with `UPSTREAM_USER` and `UPSTREAM_PASSWORD`; no API key needed |
 | `FAILOVER_URL` | off | A second download client. When the first has been unreachable for `FAILOVER_AFTER_MIN` (default 5) minutes, new jobs go to this one; its jobs show in the same queue and history |
 | `FAILOVER_TYPE`, `FAILOVER_API_KEY`, `FAILOVER_USER`, `FAILOVER_PASSWORD` | `sabnzbd` | Type and login of the second client, as for the first |
+| `NNTP_HOST`, `NNTP_PORT`, `NNTP_SSL`, `NNTP_USER`, `NNTP_PASSWORD` | off, `563`, `on` | The news server for `ARTICLE_CHECK` (the same account SABnzbd uses). Throttlearr opens one connection at a time, for a few seconds, so leave one free under the account's limit |
+| `ARTICLE_SAMPLE` | `20` | Posts looked up per NZB for the article check |
 | `SEERR_URL`, `SEERR_API_KEY` | off | Seerr (Overseerr, Jellyseerr): held jobs for titles someone requested there go first. Needs the apps set, to know what each job is for |
 | `MAX_ACTIVE` | `3` | Most jobs SABnzbd may hold at once |
 | `COUNT_MODE` | `all` | `own` = count only jobs sent through Throttlearr (use when SABnzbd already has a backlog) |
@@ -52,6 +54,7 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `TORRENT_MAX_ACTIVE` | `0` | Torrents still downloading in the torrent client before new ones are held (as queued, in order). `0` holds nothing. A debrid plan caps active torrents: set this at or under that cap |
 | `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
+| `ARTICLE_CHECK` | `off` | Before a held NZB is sent, look up a sample of its posts on the news server (`NNTP_HOST`, one connection). `reject` refuses a release whose sample is a quarter or more gone, and the app grabs another; `warn` only notes it |
 | `BACKLOG_AUTO` | `off` | `safe` = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically |
 | `SPEED_ALERT_MIN` | `15` | Minutes SABnzbd must stay under `SPEED_ALERT_MBS` before the alert |
 | `SPEED_ALERT_MBS` | `0` | Alert when SABnzbd downloads slower than this many MB/s for `SPEED_ALERT_MIN` minutes while it has work and is not paused (0 = off). Goes to the event log and `WEBHOOK_URL` |

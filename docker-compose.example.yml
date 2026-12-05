@@ -18,6 +18,11 @@ services:
       # FAILOVER_TYPE: "sabnzbd"
       # FAILOVER_API_KEY: "..."                # or FAILOVER_USER / FAILOVER_PASSWORD for NZBGet
       # FAILOVER_AFTER_MIN: "5"
+      # NNTP_HOST: "news.example.com"        # for ARTICLE_CHECK (one connection at a time)
+      # NNTP_PORT: "563"
+      # NNTP_SSL: "on"
+      # NNTP_USER: "..."
+      # NNTP_PASSWORD: "..."
       # SEERR_URL: "http://seerr:5055"        # requested titles go first
       # SEERR_API_KEY: "..."
       MAX_ACTIVE: "3"                          # jobs allowed in SABnzbd at once (0 = no limit)
@@ -39,6 +44,7 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # ARTICLE_CHECK: "off"                  # off, warn or reject: sample the posts on the news server first
       # BACKLOG_AUTO: "off"                   # off or safe: nightly removal of language, missing and duplicate jobs
       # SPEED_ALERT_MIN: "15"                 # minutes slow before the alert
       # SPEED_ALERT_MBS: "0"                  # slow-download alert (0 = off)

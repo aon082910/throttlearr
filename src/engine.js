@@ -5,6 +5,7 @@ import { admit, selectReleases, afterSend, catKey } from "./rules.js";
 import { parseNzb, payloadBytes, nzbVerdict } from "./nzb.js";
 import { newId } from "./store.js";
 import { Seerr, grabKeys } from "./seerr.js";
+import { NntpClient, sampleNzb, articleVerdict } from "./articles.js";
 import { judgeRelease, targetFromRecord, langNames } from "./namecheck.js";
 import { appsFromConfig, findGrab, searchFor, searchReleases, pickRelease, grabRelease } from "./apps.js";
 
@@ -15,6 +16,8 @@ const PAUSED_PAGE = "1000";
 const NAME_TRIES = 3; // lookups (one per tick) before a grab the app has no record of is let go unchecked
 const NAME_BATCH = 25; // lookups per tick at most
 const NAME_TIMEOUT_MS = 5_000;
+const ARTICLE_TRIES = 3; // news server errors before a job is let go unchecked
+const ARTICLE_BATCH = 10; // jobs per tick at most
 const REPLACE_TRIES = 5; // app lookups (one per tick) before a refused grab no app knows is just reported failed
 const REPLACE_PER_DAY = 3; // replacements per movie / episode / season / album a day, so a bad search cannot loop
 const REPLACE_BATCH = 3; // app searches per pass (each takes 20-60 s)
@@ -68,6 +71,7 @@ export class Engine {
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
     this.timer = null;
     this.measured = null; // {state, paused, at}: the last reading, reused for MEASURE_CACHE_MS by add()
+    this.nntp = () => new NntpClient({ host: cfg.nntpHost, port: cfg.nntpPort, ssl: cfg.nntpSsl, user: cfg.nntpUser, password: cfg.nntpPassword });
     this.seerr = cfg.seerrUrl ? new Seerr({ url: cfg.seerrUrl, key: cfg.seerrKey, fetchFn: (...a) => this.fetchFn(...a), log }) : null;
   }
 
@@ -309,6 +313,11 @@ export class Engine {
         reason = "Waiting for the name check";
         setTimeout(() => this.kick(), CHECK_SOON_MS).unref?.();
       }
+      // ARTICLE_CHECK=reject: an uploaded NZB waits for its posts to be looked up on the news server.
+      if (!reason && !flags.failOpen && !forced && payload.nzb && this.cfg.articleCheck === "reject" && this.cfg.nntpHost) {
+        reason = "Waiting for the article check";
+        setTimeout(() => this.kick(), CHECK_SOON_MS).unref?.();
+      }
       if (reason && flags.dryRun) {
         this.store.event(id, "dry-run", `Would hold "${job.name}": ${reason}`);
         reason = null;
@@ -537,6 +546,67 @@ export class Engine {
   }
 
   /**
+   * ARTICLE_CHECK: look up a sample of each held NZB's posts on the news server (one connection for the pass).
+   * reject: a release whose sample is mostly gone is refused (the app grabs another); warn: noted only.
+   */
+  async checkArticles() {
+    const cfg = this.cfg;
+    if (cfg.articleCheck === "off" || !cfg.nntpHost) return;
+    const todo = this.store
+      .inState("held")
+      .filter((j) => j.replace !== "pending" && j.kind === "file" && j.article_check === null && j.article_tries < ARTICLE_TRIES)
+      .slice(0, ARTICLE_BATCH);
+    if (!todo.length) return;
+    const failed = (j, err) => {
+      const tries = j.article_tries + 1;
+      this.store.update(j.id, { article_tries: tries, ...(tries >= ARTICLE_TRIES ? { article_check: `none: ${err.message}` } : {}) });
+    };
+    const client = this.nntp();
+    try {
+      await client.connect();
+    } catch (err) {
+      this.log("articles", err.message);
+      for (const j of todo) failed(j, err);
+      await client.close().catch(() => {});
+      return;
+    }
+    try {
+      for (const j of todo) {
+        const nzb = this.store.hasNzb(j.id) ? this.store.nzb(j.id) : null;
+        if (!nzb) {
+          this.store.update(j.id, { article_check: "none" });
+          continue;
+        }
+        let r;
+        try {
+          r = await sampleNzb(nzb.toString("utf8"), client, cfg.articleSample);
+        } catch (err) {
+          this.log("articles", j.name, err.message);
+          failed(j, err);
+          break; // the connection is in an unknown state: the rest wait for the next pass
+        }
+        if (!r) {
+          this.store.update(j.id, { article_check: "none" });
+          continue;
+        }
+        const v = articleVerdict(r);
+        if (!v) {
+          this.store.update(j.id, { article_check: `ok ${r.missing}/${r.checked}` });
+          continue;
+        }
+        this.store.update(j.id, { article_check: `warn: ${v.reason}` });
+        if (cfg.articleCheck === "reject") this.#refuseHeld(j, v.reason);
+        else {
+          this.store.event(j.id, "articles", `${j.name}: ${v.reason}`);
+          this.notify.push("articles", `${j.name}: ${v.reason}`);
+        }
+      }
+    } finally {
+      await client.close().catch(() => {});
+    }
+  }
+
+  /**
    * The app grabbed the same movie or episode again while an older grab of it is still held here: it picked a better
    * release (an app grabs again only to upgrade), so only the newest is kept. Returns true when j itself was dropped.
    */
@@ -601,6 +671,7 @@ export class Engine {
 
   async tick() {
     await this.checkNames().catch((err) => this.log("name-check", err.message));
+    await this.checkArticles().catch((err) => this.log("articles", err.message));
     this.replaceRefused().catch((err) => this.log("replace", err.message));
     await this.watchStuck().catch((err) => this.log("stuck", err.message));
     await this.seerr?.refresh();
@@ -638,8 +709,13 @@ export class Engine {
         if (paused) return held.forEach((j) => setReason(j, "Download client is paused"));
         // With NAME_CHECK=reject a job is not released before its check has run (or given up after NAME_TRIES).
         const waitName = this.cfg.nameCheck === "reject" && appsFromConfig(this.cfg).length > 0;
-        const ready = waitName ? held.filter((j) => (j.name_check !== null && !j.name_check.startsWith("warn")) || (j.name_check === null && j.name_tries >= NAME_TRIES)) : held;
-        for (const j of held) if (!ready.includes(j)) setReason(j, "Waiting for the name check");
+        const nameDone = (j) => !waitName || (j.name_check !== null && !j.name_check.startsWith("warn")) || (j.name_check === null && j.name_tries >= NAME_TRIES);
+        // With ARTICLE_CHECK=reject a held NZB is not sent before its posts were looked up (or the server failed 3 times).
+        const waitArticles = this.cfg.articleCheck === "reject" && Boolean(this.cfg.nntpHost);
+        const articlesDone = (j) => !waitArticles || j.kind !== "file" || j.article_check !== null || j.article_tries >= ARTICLE_TRIES;
+        const ready = held.filter((j) => nameDone(j) && articlesDone(j));
+        for (const j of held) if (!nameDone(j)) setReason(j, "Waiting for the name check");
+        else if (!articlesDone(j)) setReason(j, "Waiting for the article check");
         const view = ready.map((j) => ({ id: j.id, size: j.size, cat: j.cat, boost: j.boost, requested: this.requested(j), priority: j.priority === -100 ? 0 : j.priority, heldAt: j.held_at }));
         const { selected, waiting } = selectReleases(view, { limits: this.limits(), state, now: this.now(), fairShare: this.cfg.fairShare });
         const byId = new Map(held.map((j) => [j.id, j]));

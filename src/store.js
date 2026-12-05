@@ -56,6 +56,9 @@ export class Store {
     if (!cols.includes("target_key")) this.db.exec("ALTER TABLE jobs ADD COLUMN target_key TEXT");
     // 0.11.0: the TMDB/TVDB ids of what a job was grabbed for ("movie:tmdb:12 ..."), to match Seerr requests.
     if (!cols.includes("media_keys")) this.db.exec("ALTER TABLE jobs ADD COLUMN media_keys TEXT");
+    // 0.13.0: article check result ("ok 0/20", "none", "warn: <reason>") and lookups tried.
+    if (!cols.includes("article_check")) this.db.exec("ALTER TABLE jobs ADD COLUMN article_check TEXT");
+    if (!cols.includes("article_tries")) this.db.exec("ALTER TABLE jobs ADD COLUMN article_tries INTEGER NOT NULL DEFAULT 0");
     this.db.exec("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)"); // 0.8.1: the 24-hour counts on every page read
     // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
     // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.
