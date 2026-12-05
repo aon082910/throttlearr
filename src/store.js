@@ -54,6 +54,7 @@ export class Store {
     }
     // 0.7.1: what a job was grabbed for ("radarr:movie:12"), from the name check lookup, to find a newer grab of it.
     if (!cols.includes("target_key")) this.db.exec("ALTER TABLE jobs ADD COLUMN target_key TEXT");
+    this.db.exec("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)"); // 0.8.1: the 24-hour counts on every page read
     // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
     // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.
     this.db.exec(`
@@ -111,6 +112,11 @@ export class Store {
     const keys = Object.keys(fields).filter((k) => ["name_check", "name_tries", "refused", "refuse_tries", "reason"].includes(k));
     if (!keys.length) return;
     this.db.prepare(`UPDATE torrents SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE hash = ?`).run(...keys.map((k) => fields[k]), hash);
+  }
+
+  /** Events per kind since a time: {released: 40, rejected: 3, ...}. */
+  eventCounts(since) {
+    return Object.fromEntries(this.db.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE ts >= ? GROUP BY kind").all(since).map((r) => [r.kind, r.n]));
   }
 
   kvGet(k, def = null) {

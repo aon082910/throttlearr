@@ -301,3 +301,23 @@ test("torrents: name check off holds nothing without a limit; an unknown torrent
   await post({ urls: MAGNET.replace("C12F", "D12F"), category: "radarr" });
   assert.equal(qb.state.adds.length, 2, "check off, no limit: passed straight on");
 });
+
+test("torrents: a .torrent with a program inside is never sent; it is removed through the app", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", RADARR_URL: "http://radarr.test", RADARR_API_KEY: "rk" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const evil = Buffer.from("d4:infod5:filesld6:lengthi5000e4:pathl9:setup.exeeed6:lengthi900e4:pathl10:readme.txteee4:name9:Film.20206:pieces20:aaaaaaaaaaaaaaaaaaaa12:piece lengthi16384eee", "latin1");
+  const { torrentInfo } = await import("../src/torrent.js");
+  const hash = torrentInfo(evil).hash;
+  const radarr = fakeRadarrT(new Map([[hash.toUpperCase(), { movie: { title: "Film", year: 2020 } }]]));
+  g.engine.fetchFn = radarr.fn;
+  const fd = new FormData();
+  fd.append("torrents", new Blob([evil]), "film.torrent");
+  assert.equal(await (await fetch(`${g.base}/api/v2/torrents/add`, { method: "POST", headers: { authorization: "Bearer front" }, body: fd })).text(), "Ok.");
+  assert.equal(qb.state.adds.length, 0);
+  assert.match(g.store.torrent(hash).refused, /program \(setup\.exe\)/);
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 0, "never sent");
+  assert.equal(g.store.torrent(hash).state, "removed");
+  assert.ok(radarr.calls.some((c) => c.method === "DELETE" && c.search.includes("blocklist=true")));
+});

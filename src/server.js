@@ -89,8 +89,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     const flags = engine.flags();
     return {
       version,
-      apiKey,
       flags,
+      // The last 24 hours, from the event log: what went out and what the checks stopped.
+      day: store.eventCounts(Date.now() - 24 * 3_600_000),
       limits: engine.limits(),
       settings: { values: editableValues(cfg), saved: Object.keys(overrides) },
       alerts: Boolean(cfg.webhookUrl),
@@ -198,6 +199,8 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       }
       if (path === "/" && req.method === "GET") return send(res, 200, "text/html; charset=utf-8", page);
       if (path === "/_/state") return sendJson(res, state());
+      // Only on request (the page's Show button), not in every 5-second state read.
+      if (path === "/_/apikey") return sendJson(res, { apiKey });
       if (path === "/_/backlog.json") return sendJson(res, backlog.last() ?? {});
       if (path === "/_/settings/export") {
         // The limits as a file, to keep or to load into another Throttlearr. No keys or passwords are in it.

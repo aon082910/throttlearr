@@ -96,7 +96,7 @@
 
   <div class="card">
     <h2>Connect your apps</h2>
-    <div>In Sonarr/Radarr add a <b>SABnzbd</b> download client with this host and port, and API key <code id="key">…</code></div>
+    <div>In Sonarr/Radarr add a <b>SABnzbd</b> download client with this host and port, and API key <code id="key">hidden</code> <button id="b-key">Show</button></div>
   </div>
 
   <div class="card">
@@ -155,13 +155,14 @@ $("reset").onclick = () => confirm("Drop the values changed here and use the tem
 function stat(label, value, cls) { const d = el("div", undefined, "stat"); d.append(el("b", value, cls), el("span", label)); return d; }
 
 function render(s) {
-  $("ver").textContent = s.version; $("key").textContent = s.apiKey; $("heldN").textContent = s.held.length;
+  $("ver").textContent = s.version; $("heldN").textContent = s.held.length;
   const u = s.upstream;
   $("stats").replaceChildren(
     stat("SABnzbd", u.ok === null ? "checking" : u.ok ? "online" : "offline", u.ok ? "ok" : u.ok === false ? "bad" : ""),
     stat(s.countMode === "own" ? "Our jobs in SABnzbd" : "Jobs in SABnzbd", u.active + (s.limits.maxActive ? " / " + s.limits.maxActive : "")),
     stat("Left to download", fmtGB(u.bytesLeft)),
-    stat("Held here", String(s.held.length), s.held.length ? "warn" : "")
+    stat("Held here", String(s.held.length), s.held.length ? "warn" : ""),
+    stat("Last 24 h", (s.day.released ?? 0) + " sent, " + ((s.day.rejected ?? 0) + (s.day.replaced ?? 0)) + " refused" + (s.day.replaced ? " (" + s.day.replaced + " replaced)" : "") + (s.day.superseded ? ", " + s.day.superseded + " superseded" : ""))
   );
   if (u.error) $("stats").append(el("div", u.error, "bad"));
   for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).checked = s.flags[k];
@@ -209,6 +210,11 @@ function renderBacklog(b) {
   $("blList").replaceChildren(el("div", "First " + list.length + " of " + b.counts[blShow] + ":", "ev"), lt);
 }
 $("b-scan").onclick = () => post("/_/backlog/scan");
+$("b-key").onclick = async () => {
+  const k = $("key");
+  if (k.textContent !== "hidden") { k.textContent = "hidden"; $("b-key").textContent = "Show"; return; }
+  k.textContent = (await (await fetch("/_/apikey")).json()).apiKey; $("b-key").textContent = "Hide";
+};
 
 function renderTorrents(t) {
   $("tcard").hidden = !t;

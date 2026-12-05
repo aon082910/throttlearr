@@ -249,7 +249,9 @@ test("the web page is never open: no UI_PASSWORD means a generated login, and th
   assert.ok(pw && pw.length >= 16);
   const ok = await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
   assert.equal(ok.status, 200);
-  assert.equal((await ok.json()).apiKey, "front");
+  assert.equal((await ok.json()).apiKey, undefined, "not in every state read");
+  const key = await fetch(`${g.base}/_/apikey`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
+  assert.equal((await key.json()).apiKey, "front");
   // A password set later replaces the generated one for good: clearing it again makes a new one, not the old one.
   const dir = g.dir;
   await g.close();

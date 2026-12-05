@@ -4,6 +4,7 @@
 import { magnetInfo, torrentInfo } from "./torrent.js";
 import { appsFromConfig, findGrab, torrentQueue, removeFromQueue } from "./apps.js";
 import { judgeRelease, targetFromRecord } from "./namecheck.js";
+import { nzbVerdict } from "./nzb.js";
 
 const MEASURE_CACHE_MS = 5_000;
 // States of a torrent that is still downloading (it takes a slot). Finished (*UP), stopped and broken ones do not.
@@ -80,6 +81,14 @@ export class TorrentGate {
     return this.#waitName() ? WAIT_NAME : null;
   }
 
+  #fileVerdict(file) {
+    try {
+      return nzbVerdict({ files: torrentInfo(file).files, password: null }, { minPayloadBytes: this.cfg.minPayloadBytes });
+    } catch {
+      return null;
+    }
+  }
+
   /** Run a pass soon (a torrent held for its name check), once. */
   #soon() {
     if (this.soonTimer || this.stopped) return;
@@ -116,6 +125,22 @@ export class TorrentGate {
         items.push({ hash: t.hash, name: t.name ?? t.hash, size: t.bytes, file, fileName: f.name || `${t.hash}.torrent` });
       }
       if (!items.length) return null;
+      const fields = {};
+      for (const [k, v] of form) if (typeof v === "string" && k !== "urls") fields[k] = v;
+      // A .torrent file lists its files: the NZB checks run on that list (a program inside, nothing to watch). A
+      // refused one is held, never sent, and removed through the app like a name check refusal.
+      const bad = this.cfg.inspect ? items.filter((it) => it.file && (it.verdict = this.#fileVerdict(it.file))) : [];
+      if (bad.length) {
+        for (const it of items) {
+          const why = it.verdict?.reason ?? "Added together with a refused torrent";
+          this.store.holdTorrent({ ...it, cat: fields.category ?? null, fields, reason: it.verdict ? `${why}. Removing it through the app` : why });
+          if (it.verdict) this.store.updateTorrent(it.hash, { refused: why, name_check: `warn: ${why}` });
+          this.store.event(null, it.verdict ? "rejected" : "held", `torrent ${it.name}: ${why}`);
+          this.log(it.verdict ? "rejected" : "held", `torrent ${it.name}`, why);
+        }
+        this.#soon();
+        return { status: 200, type: "text/plain; charset=UTF-8", body: Buffer.from("Ok.") };
+      }
       let reason;
       try {
         // Already in the client (added there before): the client answers for it, not a held copy.
@@ -132,8 +157,6 @@ export class TorrentGate {
         this.measured = null;
         return null;
       }
-      const fields = {};
-      for (const [k, v] of form) if (typeof v === "string" && k !== "urls") fields[k] = v;
       for (const it of items) {
         this.store.holdTorrent({ ...it, cat: fields.category ?? null, fields, reason });
         this.store.event(null, "held", `torrent ${it.name}: ${reason}`);
@@ -244,13 +267,18 @@ export class TorrentGate {
   async #checkNames() {
     const cfg = this.cfg;
     const apps = appsFromConfig(cfg);
-    if (cfg.nameCheck === "off" || !apps.length) return;
     const queues = new Map(); // app name -> its torrent queue, read once a pass
-    for (const t of this.store.heldTorrents()) {
-      if (t.refused) {
-        await this.#refuse(t, apps, queues).catch((err) => this.log("torrent-refuse", t.name, err.message));
+    for (const t of this.store.heldTorrents().filter((x) => x.refused)) {
+      if (!apps.length) {
+        // No app to tell: dropped here; the app sees it leave the list.
+        this.store.endTorrent(t.hash, "removed", `${t.refused} (no app set to blocklist it)`);
         continue;
       }
+      await this.#refuse(t, apps, queues).catch((err) => this.log("torrent-refuse", t.name, err.message));
+    }
+    if (cfg.nameCheck === "off" || !apps.length) return;
+    for (const t of this.store.heldTorrents()) {
+      if (t.refused) continue;
       if (t.name_check !== null || t.name_tries >= NAME_TRIES) continue;
       const found = await findGrab(apps, t.hash.toUpperCase(), { fetchFn: this.fetchFn, log: this.log, timeoutMs: NAME_TIMEOUT_MS });
       const rec = found?.records[0] ?? null;
