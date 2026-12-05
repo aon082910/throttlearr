@@ -11,11 +11,18 @@
 import { appQueue, removeFromQueue } from "./apps.js";
 import { judgeRelease, targetFromRecord } from "./namecheck.js";
 
-export const KINDS = ["orphan", "language", "badName", "duplicate", "haveFile"];
-const SAB_PAGE = 2000;
+export const KINDS = ["orphan", "language", "badName", "missing", "duplicate", "haveFile"];
+// Small pages: SABnzbd builds each answer in memory, and a 2000-job page on a 11,000-job queue costs it hundreds of MB.
+const SAB_PAGE = 500;
+// A job that started and lost this share of its data to missing articles cannot be repaired (par2 is usually 5-10%).
+const MISSING_SHARE = 0.1;
 const LIST_MAX = 3000; // jobs kept per kind in the saved result
 const STALE_MS = 2 * 3_600_000; // a scan older than this must be run again before removing
 const REMOVE_BATCH = 25; // jobs per app call when removing
+// BACKLOG_AUTO=safe: the kinds removed every night, and when (server local time). Bad names and already-have-file
+// jobs need a person to look first.
+export const AUTO_KINDS = ["language", "missing", "duplicate"];
+const AUTO_HOUR = 4;
 
 /** What a queue item was grabbed for: one key per movie, episode or album. */
 function targetKeys(q) {
@@ -63,6 +70,12 @@ export function judgeBacklog(slots, queues, { language = true, ownIds = new Map(
       jobs[verdict.kind === "language" ? "language" : "badName"].push(row(s, { ...base, reason: verdict.reason }));
       continue;
     }
+    const mb = Number(s.mb) || 0;
+    const missing = Number(s.mbmissing) || 0;
+    if (mb > 0 && missing / mb >= MISSING_SHARE) {
+      jobs.missing.push(row(s, { ...base, reason: `${Math.round(missing)} of ${Math.round(mb)} MB missing on the news servers` }));
+      continue;
+    }
     live.push({ s, i, base, keys: [...new Set(t.items.flatMap(targetKeys))], have: t.items.every(hasFile), title: q.movie?.title ?? q.series?.title ?? "" });
   }
   // Duplicates: per movie or episode, keep the job furthest along, then the one first in SABnzbd's queue.
@@ -93,6 +106,31 @@ export class Backlog {
     Object.assign(this, { cfg, store, upstream, apps, fetchFn, log });
     this.running = null;
     this.removing = null;
+  }
+
+  /**
+   * BACKLOG_AUTO=safe: once a night in the 04:00 hour, scan, then remove the safe kinds. Called every few minutes;
+   * does nothing outside that hour or when it already ran in the last 20 hours. Returns the counts removed, or null.
+   */
+  async autoClean(now = new Date()) {
+    if (this.cfg.backlogAuto !== "safe" || now.getHours() !== AUTO_HOUR || this.running || this.removing) return null;
+    if (now.getTime() - Number(this.store.kvGet("backlogAutoAt", 0)) < 20 * 3_600_000) return null;
+    this.store.kvSet("backlogAutoAt", now.getTime());
+    await this.scan();
+    const s = this.last();
+    if (!s || s.error) return null;
+    const done = {};
+    for (const kind of AUTO_KINDS) {
+      if (!s.counts[kind]) continue;
+      try {
+        done[kind] = (await this.remove(kind)).done;
+      } catch (err) {
+        this.log("backlog", `nightly cleanup: ${err.message}`);
+        break;
+      }
+    }
+    this.store.event(null, "backlog", `Nightly cleanup: ${AUTO_KINDS.map((k) => `${done[k] ?? 0} ${k}`).join(", ")} removed`);
+    return done;
   }
 
   /** The last scan (full lists), or null. */
@@ -176,7 +214,8 @@ export class Backlog {
           if (!app) continue;
           for (let i = 0; i < jobs.length; i += REMOVE_BATCH) {
             const part = jobs.slice(i, i + REMOVE_BATCH);
-            await removeFromQueue(app, part.flatMap((j) => j.queueIds), { fetchFn: this.fetchFn, blocklist: kind === "badName" || kind === "language", skipRedownload: true });
+            // A release missing its articles is dead: blocklisted, and the app searches again (few at a time).
+            await removeFromQueue(app, part.flatMap((j) => j.queueIds), { fetchFn: this.fetchFn, blocklist: kind === "badName" || kind === "language" || kind === "missing", skipRedownload: kind !== "missing" });
             for (const j of part) gone.add(j.nzo);
           }
         }

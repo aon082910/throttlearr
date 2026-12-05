@@ -32,6 +32,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.12.0)
+- Speed alert (SPEED_ALERT_MBS, SPEED_ALERT_MIN): an event and a webhook message when SABnzbd stays slow while it has work.
+- Backlog: new kind "missing articles" (10% or more gone; removed, blocklisted and searched again). BACKLOG_AUTO=safe removes language, missing and duplicate jobs every night at 04:00.
+- Backlog scan reads SABnzbd in pages of 500 instead of 2000, which needs much less memory in SABnzbd.
 ### 2026-12-05 (0.11.1)
 - Backlog Remove: the app gets up to 10 minutes per batch of 25 (it deletes each job in SABnzbd first), the count shown is the jobs really removed, and the page answers at once while removal runs on.
 ### 2026-12-05 (0.11.0)
@@ -325,6 +329,18 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Fair share between categories" Target="FAIR_SHARE" Default="on" Mode=""
           Description="on = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others"
           Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
+
+  <Config Name="Speed alert (MB/s)" Target="SPEED_ALERT_MBS" Default="0" Mode=""
+          Description="Alert when SABnzbd downloads slower than this many MB/s for SPEED_ALERT_MIN minutes while it has work and is not paused (0 = off). Goes to the event log and WEBHOOK_URL"
+          Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+
+  <Config Name="Speed alert after (minutes)" Target="SPEED_ALERT_MIN" Default="15" Mode=""
+          Description="Minutes SABnzbd must stay under SPEED_ALERT_MBS before the alert"
+          Type="Variable" Display="advanced" Required="false" Mask="false">15</Config>
+
+  <Config Name="Nightly backlog cleanup" Target="BACKLOG_AUTO" Default="off" Mode=""
+          Description="safe = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically"
+          Type="Variable" Display="advanced" Required="false" Mask="false">off</Config>
 
   <Config Name="Replace refused grabs" Target="REPLACE_REFUSED" Default="on" Mode=""
           Description="on = when a grab is refused, ask the app that grabbed it for its search results and grab the first release it accepts that Throttlearr would not refuse (the app tracks and imports it as usual). off = only report the refused grab as failed."

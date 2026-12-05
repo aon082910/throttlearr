@@ -52,6 +52,9 @@ All settings are environment variables (template fields on Unraid). `0` means no
 | `TORRENT_MAX_ACTIVE` | `0` | Torrents still downloading in the torrent client before new ones are held (as queued, in order). `0` holds nothing. A debrid plan caps active torrents: set this at or under that cap |
 | `TORRENT_UPSTREAM_USER` / `TORRENT_UPSTREAM_PASSWORD` | (empty) | Login for that torrent client. Never shown or exported |
 | `LANGUAGE_CHECK` | `on` | With `NAME_CHECK` on: a held movie or TV grab must have English or the title's original language, as the app reads it from the name (`GERMAN.DL` passes, `GERMAN` or `ITA` alone does not). `off` turns this part off |
+| `BACKLOG_AUTO` | `off` | `safe` = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically |
+| `SPEED_ALERT_MIN` | `15` | Minutes SABnzbd must stay under `SPEED_ALERT_MBS` before the alert |
+| `SPEED_ALERT_MBS` | `0` | Alert when SABnzbd downloads slower than this many MB/s for `SPEED_ALERT_MIN` minutes while it has work and is not paused (0 = off). Goes to the event log and `WEBHOOK_URL` |
 | `FAIR_SHARE` | `on` | `on` = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others |
 | `SIZE_CHECK` | `reject` | With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (`reject`, replaced like other refusals) or noted (`warn`). Real grabs hold 83-100% (the rest is repair data) |
 | `STUCK_HOURS` | `0` | A job sent to SABnzbd with no progress for this many hours, while SABnzbd downloaded at least 1 GB of other jobs meanwhile, is deleted there and reported failed to the app (it blocklists it and searches again). `0` = off |
@@ -89,12 +92,16 @@ Throttlearr, and sorts out the ones not worth downloading:
 - **No app tracks it**: no app has it in its queue, so nothing would import it (only in categories an app tracks).
 - **No English or original language**: the language check refuses it.
 - **Name is for another title or year**: the name check refuses it. Look first: a title in another language can be the same film.
+- **Missing articles**: started, but 10% or more of it is gone from the news servers, so it cannot finish.
 - **Same movie or episode as another job**: the job furthest along is kept.
 - **App already has a file**: may be an upgrade the app wants.
 
 The scan changes nothing. Each kind is removed only when you press its button: through the app (so it forgets it
-too; bad names and languages are blocklisted) or, for untracked jobs, in SABnzbd. No new search is started.
-The full result is at `/_/backlog.json`.
+too; bad names, languages and missing articles are blocklisted) or, for untracked jobs, in SABnzbd. Only for
+missing articles does the app search again. The full result is at `/_/backlog.json`.
+
+With `BACKLOG_AUTO=safe` this runs by itself every night at 04:00: a scan, then the language, missing-articles and
+duplicate jobs are removed. Bad names and already-have-file jobs always wait for you.
 
 ## Help
 

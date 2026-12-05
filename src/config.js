@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "BACKLOG_AUTO", "SPEED_ALERT_MIN", "SPEED_ALERT_MBS", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -53,6 +53,9 @@ export function editableValues(cfg) {
     ALERT_HELD: n(cfg.alertHeld),
     NAME_CHECK: cfg.nameCheck,
     LANGUAGE_CHECK: cfg.languageCheck ? "on" : "off",
+    BACKLOG_AUTO: cfg.backlogAuto,
+    SPEED_ALERT_MIN: String(cfg.speedAlertMin),
+    SPEED_ALERT_MBS: String(cfg.speedAlertMBs),
     FAIR_SHARE: cfg.fairShare ? "on" : "off",
     SIZE_CHECK: cfg.sizeCheck,
     STUCK_HOURS: String(cfg.stuckHours),
@@ -160,6 +163,12 @@ export function loadConfig(env = process.env) {
     // Language check (movies and TV, with NAME_CHECK warn or reject): a held grab passes when the app reads English or
     // the title's original language in its name ("GERMAN.DL" = German + English passes; "GERMAN" alone does not).
     languageCheck: oneOf("LANGUAGE_CHECK", ["on", "off"], "on") === "on",
+    // `safe` = every night at 04:00 the backlog is scanned and the jobs in no English or original language, with missing articles, and duplicates are removed through the apps. Bad names and already-have-file jobs are never removed automatically
+    backlogAuto: oneOf("BACKLOG_AUTO", ["off","safe"], "off"),
+    // Minutes SABnzbd must stay under `SPEED_ALERT_MBS` before the alert
+    speedAlertMin: num("SPEED_ALERT_MIN", 15),
+    // Alert when SABnzbd downloads slower than this many MB/s for `SPEED_ALERT_MIN` minutes while it has work and is not paused (0 = off). Goes to the event log and `WEBHOOK_URL`
+    speedAlertMBs: num("SPEED_ALERT_MBS", 0),
     // `on` = among held jobs of the same priority, the categories (movies, tv, ...) take turns, so a big backlog in one category does not hold up the others
     fairShare: oneOf("FAIR_SHARE", ["on", "off"], "on") === "on",
     // With the name check lookup: a held grab whose NZB holds less than half the size the indexer listed for it (an incomplete NZB) is refused (`reject`, replaced like other refusals) or noted (`warn`). Real grabs hold 83-100% (the rest is repair data)
@@ -181,7 +190,7 @@ export function loadConfig(env = process.env) {
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "backlogAuto", "speedAlertMin", "speedAlertMBs", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

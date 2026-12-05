@@ -79,6 +79,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   const reportFirst = setTimeout(() => report.refreshIfOld(REPORT_EVERY_MS), 5 * 60_000);
   reportTimer.unref?.();
   reportFirst.unref?.();
+  // BACKLOG_AUTO=safe: the nightly cleanup looks every 10 minutes whether its hour has come.
+  const autoTimer = setInterval(() => backlog.autoClean().catch((err) => log("backlog", err.message)), 10 * 60_000);
+  autoTimer.unref?.();
   const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 
   const send = (res, status, type, body) => {
@@ -276,6 +279,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   server.on("close", () => {
     torrentGate?.stop();
     clearInterval(reportTimer);
+    clearInterval(autoTimer);
     clearTimeout(reportFirst);
   });
   server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };

@@ -47,3 +47,31 @@ test("STUCK_HOURS=0 looks at nothing", async (t) => {
   await engine.watchStuck();
   assert.equal(sab.state.queueCalls.length, 0);
 });
+
+test("SPEED_ALERT_MBS: slow for the whole wait gives one alert; a fast reading resets; idle never counts", async () => {
+  const { Engine } = await import("../src/engine.js");
+  const events = [];
+  const pushed = [];
+  const store = { event: (id, kind, msg) => events.push({ kind, msg }) };
+  const e = new Engine({ cfg: { speedAlertMBs: 10, speedAlertMin: 15 }, store, upstream: null, notify: { push: (k, t) => pushed.push(t) } });
+  const q = (mbs, mbleft = "5000") => ({ kbpersec: String(mbs * 1024), mbleft });
+  const m = 60_000;
+  e.watchSpeed(q(2), false, 0);
+  e.watchSpeed(q(20), false, 10 * m); // fast once: the wait starts again
+  e.watchSpeed(q(2), false, 11 * m);
+  e.watchSpeed(q(2), false, 20 * m);
+  assert.equal(events.length, 0);
+  e.watchSpeed(q(2), false, 26 * m);
+  e.watchSpeed(q(1), false, 40 * m);
+  assert.equal(events.length, 1, "one alert");
+  assert.match(events[0].msg, /under 10 MB\/s for 15 min/);
+  e.watchSpeed(q(0, "0"), false, 50 * m); // idle: not slow, no "fast again"
+  assert.equal(events.length, 1);
+  e.watchSpeed(q(2), true, 60 * m); // paused
+  e.watchSpeed(q(2), false, 61 * m);
+  e.watchSpeed(q(2), false, 77 * m);
+  e.watchSpeed(q(30), false, 78 * m);
+  assert.deepEqual(events.map((x) => x.kind), ["speed", "speed", "speed"]);
+  assert.match(events[2].msg, /fast again/);
+  assert.equal(pushed.length, 3);
+});

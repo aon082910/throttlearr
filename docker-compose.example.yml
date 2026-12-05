@@ -39,6 +39,9 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # BACKLOG_AUTO: "off"                   # off or safe: nightly removal of language, missing and duplicate jobs
+      # SPEED_ALERT_MIN: "15"                 # minutes slow before the alert
+      # SPEED_ALERT_MBS: "0"                  # slow-download alert (0 = off)
       # FAIR_SHARE: "on"                      # categories take turns among jobs of equal priority
       # SIZE_CHECK: "reject"                  # NZB under half the listed size (off, warn, reject)
       # STUCK_HOURS: "0"                      # fail a sent job stuck this long (0 = off)

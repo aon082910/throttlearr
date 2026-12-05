@@ -129,6 +129,9 @@ const FIELDS = [
   ["MAX_HELD_HOURS", "Max hours held (0 = keep)"], ["MIN_NZB_MB", "Minimum NZB size MB"], ["ALERT_HELD", "Alert when this many are held"],
   ["NAME_CHECK", "Name and language check through the apps (off, warn, reject)"],
   ["LANGUAGE_CHECK", "Language check: English or the original language (on, off)"],
+  ["BACKLOG_AUTO", "Nightly backlog cleanup at 04:00: off, or safe (language, missing articles, duplicates)"],
+  ["SPEED_ALERT_MIN", "Speed alert: minutes slow before the alert"],
+  ["SPEED_ALERT_MBS", "Speed alert: MB/s under which SABnzbd counts as slow (0 = off)"],
   ["FAIR_SHARE", "Fair share: categories take turns among jobs of the same priority (on, off)"],
   ["SIZE_CHECK", "Size check: NZB holds under half the size the indexer listed (off, warn, reject)"],
   ["STUCK_HOURS", "Fail a sent job with no progress for this many hours (0 = off)"],
@@ -196,7 +199,7 @@ function render(s) {
   $("seerrInfo").textContent = s.seerr ? "Seerr: " + s.seerr.requests + " open requests" + (s.seerr.at ? ", read " + new Date(s.seerr.at).toLocaleTimeString() : "") + (s.seerr.error ? ". Error: " + s.seerr.error : "") + ". Requested titles go first." : "";
   $("events").replaceChildren(...s.events.map((e) => el("div", `${new Date(e.ts).toLocaleTimeString()}  ${e.kind}  ${e.msg ?? ""}`)));
 }
-const BL = { orphan: ["No app tracks it", "Deleted in SABnzbd: no app would import it."], language: ["No English or original language", "Removed through the app and blocklisted. No new search is started."], badName: ["Name is for another title or year", "Look first: a title in another language with the right year can be the same film. Removed through the app and blocklisted."], duplicate: ["Same movie or episode as another job", "Removed through the app (not blocklisted); the job furthest along is kept."], haveFile: ["App already has a file", "May be an upgrade the app wants. Removed through the app (not blocklisted)."] };
+const BL = { orphan: ["No app tracks it", "Deleted in SABnzbd: no app would import it."], language: ["No English or original language", "Removed through the app and blocklisted. No new search is started."], badName: ["Name is for another title or year", "Look first: a title in another language with the right year can be the same film. Removed through the app and blocklisted."], missing: ["Missing articles (cannot finish)", "Started, but 10% or more of it is gone from the news servers. Removed through the app and blocklisted; the app searches again."], duplicate: ["Same movie or episode as another job", "Removed through the app (not blocklisted); the job furthest along is kept."], haveFile: ["App already has a file", "May be an upgrade the app wants. Removed through the app (not blocklisted)."] };
 let blShow = null;
 function renderBacklog(b) {
   if (!b) return;

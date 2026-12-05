@@ -118,6 +118,7 @@ export class Engine {
       };
       if (this.last.ok === false) this.notify.push("upstream-up", "SABnzbd is reachable again");
       const paused = q.paused === true || q.paused === "True";
+      this.watchSpeed(q, paused);
       this.last = { ok: true, error: null, active: state.active, bytesLeft: state.bytesLeft, paused, at: Date.now() };
       this.measured = { state, paused, at: Date.now() };
       return this.measured;
@@ -182,6 +183,34 @@ export class Engine {
       this.last = { ...this.last, active: this.measured.state.active, bytesLeft: this.measured.state.bytesLeft }; // the page's numbers too
     }
     return res;
+  }
+
+  /**
+   * SPEED_ALERT_MBS: one alert when SABnzbd has downloaded slower than that for SPEED_ALERT_MIN minutes in a row
+   * while it has work and is not paused, and one more when it is fast again. Every reading must be slow: one fast
+   * reading starts the wait again. An idle or paused client is never slow.
+   */
+  watchSpeed(q, paused, now = Date.now()) {
+    const min = this.cfg.speedAlertMBs;
+    if (!min) return (this.slow = null);
+    const mbs = (Number(q.kbpersec) || 0) / 1024;
+    const busy = !paused && (Number(q.mbleft) || 0) > 0;
+    if (!busy || mbs >= min) {
+      if (this.slow?.alerted && busy) {
+        this.store.event(null, "speed", `SABnzbd is fast again: ${mbs.toFixed(1)} MB/s`);
+        this.notify.push("speed", `SABnzbd is fast again: ${mbs.toFixed(1)} MB/s`);
+      }
+      this.slow = null;
+      return;
+    }
+    this.slow ??= { since: now, alerted: false };
+    if (!this.slow.alerted && now - this.slow.since >= this.cfg.speedAlertMin * 60_000) {
+      this.slow.alerted = true;
+      const text = `SABnzbd has downloaded under ${min} MB/s for ${this.cfg.speedAlertMin} min (now ${mbs.toFixed(1)} MB/s)`;
+      this.store.event(null, "speed", text);
+      this.notify.push("speed", text);
+      this.log("speed", text);
+    }
   }
 
   /**
