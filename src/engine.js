@@ -17,7 +17,9 @@ const NAME_TIMEOUT_MS = 5_000;
 const REPLACE_TRIES = 5; // app lookups (one per tick) before a refused grab no app knows is just reported failed
 const REPLACE_PER_DAY = 3; // replacements per movie / episode / season / album a day, so a bad search cannot loop
 const REPLACE_BATCH = 3; // app searches per pass (each takes 20-60 s)
-const EMPTY_WAIT_MS = 6 * HOUR; // a target whose search found nothing that passes is not searched again for this long
+const EMPTY_WAIT_MS = 6 * HOUR;
+const STUCK_EVERY_MS = 10 * 60_000; // how often sent jobs are looked at for progress (STUCK_HOURS)
+const STUCK_QUEUE_MB = 1000; // SABnzbd must have downloaded this much meanwhile, or nothing is called stuck // a target whose search found nothing that passes is not searched again for this long
 
 /** Fetch an NZB the app gave by URL, with a size cap, so it can be checked and sized like an upload. */
 async function fetchNzb(url, { maxBytes, fetchFn = fetch }) {
@@ -511,9 +513,49 @@ export class Engine {
     return self;
   }
 
+  /**
+   * STUCK_HOURS: a job sent to SABnzbd whose bytes left have not moved for that long, while SABnzbd downloaded at least
+   * a GB of other work meanwhile, is deleted there and reported failed to the app (blocklist and a new search).
+   * Progress is kept in memory: after a restart every job starts a new wait, so a restart never fails a job early.
+   */
+  async watchStuck(now = Date.now()) {
+    const hours = this.cfg.stuckHours;
+    if (!hours) return;
+    if (this.stuckAt && now - this.stuckAt < STUCK_EVERY_MS) return;
+    this.stuckAt = now;
+    this.progress ??= new Map();
+    const q = await this.upstream.queue({ limit: "1" });
+    if (q.paused === true || q.paused === "True") return;
+    const queueLeft = Number(q.mbleft) || 0;
+    const rows = this.store.inClient();
+    for (let i = 0; i < rows.length; i += 50) {
+      const part = rows.slice(i, i + 50);
+      const r = await this.upstream.queue({ nzo_ids: part.map((x) => x.upstream_id).join(","), limit: "50" });
+      for (const s of r.slots ?? []) {
+        const row = part.find((x) => x.upstream_id === s.nzo_id);
+        if (!row || s.status === "Paused") continue; // paused by hand: someone's choice
+        const left = Number(s.mbleft) || 0;
+        const p = this.progress.get(s.nzo_id);
+        if (!p || p.left !== left) {
+          this.progress.set(s.nzo_id, { left, since: now, queueLeft });
+          continue;
+        }
+        if (now - p.since < hours * HOUR || p.queueLeft - queueLeft < STUCK_QUEUE_MB) continue;
+        const reason = `Stuck in SABnzbd: no progress in ${hours} h while other jobs downloaded`;
+        await this.upstream.call({ mode: "queue", name: "delete", value: s.nzo_id, del_files: "1" });
+        this.store.update(row.id, { state: "rejected", reason, in_client: 0, released_at: now });
+        this.progress.delete(s.nzo_id);
+        this.store.event(row.id, "stuck", `${s.filename}: ${reason}`);
+        this.notify.push("stuck", `${s.filename}: ${reason}`);
+        this.log("stuck", s.filename);
+      }
+    }
+  }
+
   async tick() {
     await this.checkNames().catch((err) => this.log("name-check", err.message));
     this.replaceRefused().catch((err) => this.log("replace", err.message));
+    await this.watchStuck().catch((err) => this.log("stuck", err.message));
     return this.#serial(async () => {
       const now = Date.now();
       if (this.cfg.maxHeldMs > 0) {

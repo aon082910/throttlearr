@@ -32,6 +32,7 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # STUCK_HOURS: "0"                      # fail a sent job stuck this long (0 = off)
       # DROP_SUPERSEDED: "on"                 # drop a held grab the app grabbed again
       # REPLACE_REFUSED: "on"
       TZ: "America/New_York"
