@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.9.1)
+- Failover: while the first client is down, its jobs no longer stop counting as sent (COUNT_MODE=own).
 ### 2026-12-05 (0.9.0)
 - NZBGet can be the download client (UPSTREAM_TYPE=nzbget, with UPSTREAM_USER and UPSTREAM_PASSWORD). The apps still add a SABnzbd client pointing at Throttlearr.
 - Failover: FAILOVER_URL names a second download client. When the first is unreachable for FAILOVER_AFTER_MIN minutes, new jobs go to the second.

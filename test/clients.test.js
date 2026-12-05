@@ -96,7 +96,7 @@ test("failover: with the first client down, new jobs go to the second; the apps'
   const a = await startFakeSab();
   const b = await startFakeSab({ apiKey: "bkey" });
   const fo = new FailoverUpstream({ primary: new Upstream({ url: a.url, apiKey: a.apiKey, timeoutMs: 1000 }), backup: new Upstream({ url: b.url, apiKey: "bkey", timeoutMs: 1000 }), afterMs: 0 });
-  const g = await boot({ engineUp: fo.view(false), frontUp: fo.view(true) });
+  const g = await boot({ engineUp: fo.view(false), frontUp: fo.view(true), env: { COUNT_MODE: "own" } });
   t.after(async () => { await g.close(); await a.close(); await b.close(); });
 
   const one = (await g.add("Heat.1995.1080p")).nzo_ids[0];
@@ -106,6 +106,8 @@ test("failover: with the first client down, new jobs go to the second; the apps'
   await g.engine.tick();
   assert.equal(b.state.queue.length, 1, "first client down: the second gets it");
   assert.match(g.store.get(two).upstream_id, /^fo-/);
+  await g.engine.tick();
+  assert.equal(g.store.get(one).in_client, 1, "the first client's job is unknown while it is down, not gone");
   const front = await g.api({ mode: "queue" });
   assert.equal(front.status, false, "the apps see the outage, not vanished jobs");
 

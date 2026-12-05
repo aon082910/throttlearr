@@ -123,6 +123,7 @@ export class FailoverUpstream {
       out.mbleft = String((Number(first.mbleft) || 0) + (Number(second.mbleft) || 0));
       if (firstErr) out.paused = second.paused ?? false;
     }
+    if (firstErr) out.partial = true; // the first client's jobs are unknown, not gone
     return out;
   }
 

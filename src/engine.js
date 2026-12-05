@@ -155,7 +155,8 @@ export class Engine {
       const r = await this.upstream.queue({ nzo_ids: ids.join(","), limit: "50" });
       const found = new Set();
       for (const s of r.slots ?? []) if (ids.includes(s.nzo_id)) { found.add(s.nzo_id); present.push(s); }
-      for (const id of ids) if (!found.has(id)) this.store.leftClient(id);
+      // With failover, a first client that is down answers nothing: its jobs are unknown, not gone.
+      for (const id of ids) if (!found.has(id) && (!r.partial || id.startsWith("fo-"))) this.store.leftClient(id);
     }
     const working = present.filter((s) => s.status !== "Paused");
     const byCat = {};
