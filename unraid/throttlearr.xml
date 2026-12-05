@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-04</Date>
   <Changes>
+### 2026-12-05 (0.8.1)
+- Torrents: a .torrent file with a program inside (or nothing to watch) is never sent; it is removed through the app and blocklisted.
+- Web page: the API key is shown only when you press Show. New "Last 24 h" tile: jobs sent, refused, replaced and superseded.
 ### 2026-12-05 (0.8.0)
 - DROP_SUPERSEDED=on: when the app grabs the same movie or episode again while an older grab of it is still held, the older one is dropped (the app picked a better release).
 - SIZE_CHECK=reject: a held grab whose NZB holds less than half the size the indexer listed (an incomplete NZB) is refused and replaced. Real grabs hold 83-100%.
