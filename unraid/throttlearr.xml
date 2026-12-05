@@ -219,8 +219,11 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
 
   <Config Name="Torrent client URL" Target="TORRENT_UPSTREAM_URL" Default="" Mode=""
-          Description="Optional. A torrent client with the qBittorrent API (rdt-client, qBittorrent), e.g. http://rdtclient:6500. Set: Throttlearr also answers the qBittorrent API; in the app add a qBittorrent client pointed at Throttlearr with its API key as the password. For now every call is passed on (nothing is held yet)."
+          Description="Optional. A torrent client with the qBittorrent API (rdt-client, qBittorrent), e.g. http://rdtclient:6500. Set: Throttlearr also answers the qBittorrent API; in the app add a qBittorrent client pointed at Throttlearr with its API key as the password. With a torrent limit set, new torrents are held while the client is full."
           Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Torrent limit" Target="TORRENT_MAX_ACTIVE" Default="0" Mode=""
+          Description="Torrents still downloading in the torrent client before new ones are held (the app shows them as queued). 0 = hold nothing. A debrid plan caps active torrents: set this at or under that cap."
+          Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
   <Config Name="Torrent client user" Target="TORRENT_UPSTREAM_USER" Default="" Mode=""
           Description="Login user for that torrent client."
           Type="Variable" Display="advanced" Required="false" Mask="false"></Config>

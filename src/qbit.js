@@ -1,6 +1,7 @@
 // The qBittorrent Web API (v2) for the apps, in front of a real torrent client that speaks it (rdt-client, qBittorrent).
-// Stage 1: a pass-through. Every /api/v2/... call is sent on to the torrent client as it came and the answer is handed
-// back, so the apps see the real client. Nothing is held yet.
+// Calls are sent on to the torrent client as they came and the answer is handed back, so the apps see the real
+// client, except where a held torrent is concerned (see torrentgate.js): adds that must wait are held, and held
+// torrents are added to the list and answered for here.
 //
 // The apps log in here with any user name and Throttlearr's API key as the password (or send the key as a Bearer
 // token); Throttlearr logs in to the torrent client with its own login (TORRENT_UPSTREAM_USER / _PASSWORD).
@@ -18,6 +19,12 @@ const safeEq = (a, b) => {
   const y = Buffer.from(String(b));
   return x.length === y.length && timingSafeEqual(x, y);
 };
+
+/** A POST body as a form (multipart or urlencoded); anything else as an empty one. */
+async function readForm(type = "", body) {
+  if (/multipart\/form-data|x-www-form-urlencoded/i.test(type)) return new Response(body, { headers: { "content-type": type } }).formData();
+  return new URLSearchParams();
+}
 
 /** The torrent client behind Throttlearr, logged in with a cookie that is renewed when it answers 403. */
 export class QbitUpstream {
@@ -67,7 +74,7 @@ export class QbitUpstream {
  * The /api/v2 handler. getApiKey() is Throttlearr's API key, the password the apps use.
  * Returns async (req, path, search, body) => {status, type, body, headers?}; path is the part after /api/v2/.
  */
-export function createQbitHandler({ upstream, getApiKey, now = () => Date.now() }) {
+export function createQbitHandler({ upstream, getApiKey, gate = null, now = () => Date.now() }) {
   const sessions = new Map(); // SID -> expiry
 
   const sidOf = (req) => /(?:^|;\s*)SID=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? null;
@@ -103,7 +110,31 @@ export function createQbitHandler({ upstream, getApiKey, now = () => Date.now() 
     if (!OPEN.has(path) && !authorized(req)) return text(403, "Forbidden");
     const headers = {};
     for (const h of PASS_HEADERS) if (req.headers[h]) headers[h] = req.headers[h];
+    const json = (v) => ({ status: 200, type: "application/json", body: Buffer.from(JSON.stringify(v)) });
     try {
+      if (gate) {
+        const op = path.startsWith("torrents/") ? path.slice("torrents/".length) : null;
+        const form = req.method === "POST" && body.length ? await readForm(headers["content-type"], body) : new URLSearchParams(search);
+        if (op === "add" && req.method === "POST") {
+          const held = await gate.add(form);
+          if (held) return held;
+        } else if (op === "info") {
+          const r = await upstream.call(req.method, path, search, headers, body);
+          if (r.status !== 200) return r;
+          return json(await gate.list(JSON.parse(r.body.toString() || "[]"), search));
+        } else if (op === "properties" || op === "files") {
+          const t = gate.heldOne(form.get("hash") ?? new URLSearchParams(search).get("hash"));
+          if (t) return json(op === "properties" ? await gate.properties(t) : gate.files(t));
+        } else if (op && form.has("hashes")) {
+          const { rest } = gate.perHash(op, form);
+          if (rest === null) return text(200, "");
+          if (rest !== form.get("hashes")) {
+            const f = new URLSearchParams();
+            for (const [k, v] of form) if (typeof v === "string") f.append(k, k === "hashes" ? rest : v);
+            return await upstream.call(req.method, path, req.method === "POST" ? search : `?${f}`, { ...headers, "content-type": "application/x-www-form-urlencoded" }, Buffer.from(f.toString()));
+          }
+        }
+      }
       return await upstream.call(req.method, path, search, headers, body);
     } catch (err) {
       return text(502, `Torrent client unreachable: ${err.message}`);

@@ -1,0 +1,220 @@
+// Stage 2 of the torrent gate: hold torrents while the torrent client is full, and release them in order.
+// The apps keep seeing a held torrent in the list (as queued, under the hash they worked out themselves), so they
+// wait for it as they would for a torrent queued in the client.
+import { magnetInfo, torrentInfo } from "./torrent.js";
+
+const MEASURE_CACHE_MS = 5_000;
+// States of a torrent that is still downloading (it takes a slot). Finished (*UP), stopped and broken ones do not.
+const ACTIVE = new Set(["downloading", "forcedDL", "metaDL", "forcedMetaDL", "stalledDL", "queuedDL", "checkingDL", "allocating", "moving"]);
+// Calls that only change a torrent: answered here for a held one, passed on for the rest.
+const PER_HASH = new Set(["setShareLimits", "topPrio", "bottomPrio", "increasePrio", "decreasePrio", "setForceStart", "setForcestart", "pause", "resume", "stop", "start", "addTags", "removeTags", "setCategory", "filePrio", "setSuperSeeding", "setDownloadLimit", "setUploadLimit", "setSequentialDownload", "toggleSequentialDownload", "toggleFirstLastPiecePrio"]);
+const ETA_NONE = 8640000; // what qBittorrent sends for "no estimate"
+
+export class TorrentGate {
+  constructor({ cfg, store, upstream, log = () => {}, now = () => Date.now() }) {
+    this.cfg = cfg;
+    this.store = store;
+    this.upstream = upstream;
+    this.log = log;
+    this.now = now;
+    this.measured = null;
+    this.chain = Promise.resolve();
+    this.savePath = null;
+  }
+
+  // One decision at a time: two adds arriving together must not both take the same free slot.
+  #serial(fn) {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  async #json(path, search = "") {
+    const r = await this.upstream.call("GET", path, search, { accept: "application/json" });
+    if (r.status !== 200) throw new Error(`torrent client answered ${r.status} for ${path}`);
+    return JSON.parse(r.body.toString() || "null");
+  }
+
+  /** Torrents in the client still downloading, read at most every few seconds. */
+  async active({ fresh = false } = {}) {
+    if (!fresh && this.measured && this.now() - this.measured.at < MEASURE_CACHE_MS) return this.measured.n;
+    const list = await this.#json("torrents/info");
+    const n = (list ?? []).filter((t) => ACTIVE.has(t.state)).length;
+    this.measured = { at: this.now(), n };
+    return n;
+  }
+
+  /** Where the client saves, for held torrents in the list (the app checks the path once the torrent is done). */
+  async #savePath() {
+    if (this.savePath === null) {
+      try { this.savePath = (await this.#json("app/preferences"))?.save_path ?? ""; } catch { return ""; }
+    }
+    return this.savePath;
+  }
+
+  /** Why a new torrent must wait now, or null to send it on. */
+  async #holdReason() {
+    const max = this.cfg.torrentMaxActive;
+    if (!max) return null;
+    if (this.store.heldTorrents().length) return "Waiting behind older held torrents";
+    const n = await this.active();
+    return n >= max ? `Torrent client has ${n} of ${max} downloading` : null;
+  }
+
+  /**
+   * torrents/add. form: the parsed form (FormData). Returns null to pass the add on as it came, or the answer.
+   * Only an add whose hash is known (a magnet, or a .torrent file) is held; a plain http link is passed on.
+   */
+  add(form) {
+    return this.#serial(async () => {
+      const links = String(form.get("urls") ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const files = form.getAll("torrents").filter((f) => typeof f !== "string");
+      const items = [];
+      for (const link of links) {
+        const m = magnetInfo(link);
+        if (!m) return null; // an http link: the client fetches it, so there is no hash to hold it under
+        items.push({ hash: m.hash, name: m.name ?? m.hash, size: null, link });
+      }
+      for (const f of files) {
+        const file = Buffer.from(await f.arrayBuffer());
+        let t;
+        try { t = torrentInfo(file); } catch { return null; } // let the client say what is wrong with it
+        items.push({ hash: t.hash, name: t.name ?? t.hash, size: t.bytes, file, fileName: f.name || `${t.hash}.torrent` });
+      }
+      if (!items.length) return null;
+      let reason;
+      try {
+        reason = await this.#holdReason();
+      } catch (err) {
+        reason = `Torrent client unreachable (${err.message})`;
+      }
+      if (!reason) {
+        this.measured = null;
+        return null;
+      }
+      const fields = {};
+      for (const [k, v] of form) if (typeof v === "string" && k !== "urls") fields[k] = v;
+      for (const it of items) {
+        this.store.holdTorrent({ ...it, cat: fields.category ?? null, fields, reason });
+        this.store.event(null, "held", `torrent ${it.name}: ${reason}`);
+        this.log("held", `torrent ${it.name}`, reason);
+      }
+      return { status: 200, type: "text/plain; charset=UTF-8", body: Buffer.from("Ok.") };
+    });
+  }
+
+  /** A held torrent in the qBittorrent list's shape: queued, nothing downloaded. */
+  async #row(t) {
+    const save = await this.#savePath();
+    const size = t.size ?? 0;
+    return {
+      hash: t.hash, name: t.name, size, total_size: size, progress: 0, dlspeed: 0, upspeed: 0, eta: ETA_NONE,
+      state: "queuedDL", category: t.cat ?? "", tags: "", save_path: save, content_path: save, root_path: "",
+      ratio: 0, ratio_limit: -2, seeding_time: 0, seeding_time_limit: -2, inactive_seeding_time_limit: -2,
+      amount_left: size, completed: 0, downloaded: 0, added_on: Math.floor(t.created / 1000), completion_on: 0,
+      num_seeds: 0, num_leechs: 0, priority: 0, force_start: false, last_activity: 0, magnet_uri: t.link ?? "",
+    };
+  }
+
+  /** torrents/info: the client's answer plus held torrents (same category filter, and hashes filter). */
+  async list(clientRows, search) {
+    const q = new URLSearchParams(search);
+    const cat = q.get("category");
+    const hashes = q.get("hashes")?.toLowerCase().split("|");
+    const held = this.store.heldTorrents().filter((t) => (cat === null || (t.cat ?? "") === cat) && (!hashes || hashes.includes(t.hash)));
+    const mine = new Set(held.map((t) => t.hash));
+    return [...(clientRows ?? []).filter((r) => !mine.has(String(r.hash).toLowerCase())), ...(await Promise.all(held.map((t) => this.#row(t))))];
+  }
+
+  heldOne(hash) {
+    const t = hash && this.store.torrent(hash);
+    return t?.state === "held" ? t : null;
+  }
+
+  async properties(t) {
+    return { hash: t.hash, name: t.name, save_path: await this.#savePath(), seeding_time: 0, total_size: t.size ?? 0, addition_date: Math.floor(t.created / 1000) };
+  }
+
+  files(t) {
+    const file = t.link ? null : this.store.torrentFile(t.hash);
+    if (!file) return [];
+    try {
+      return torrentInfo(file).files.map((f, index) => ({ index, name: f.name, size: f.bytes, progress: 0, priority: 1, is_seed: false }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * A call that names torrents (hashes=a|b|c). Held ones are dealt with here; returns the hashes left for the
+   * client (null = none left, answer here).
+   */
+  perHash(path, form) {
+    if (!PER_HASH.has(path) && path !== "delete") return { rest: form.get("hashes") };
+    const all = String(form.get("hashes") ?? "");
+    if (all === "all") return { rest: all };
+    const rest = [];
+    for (const h of all.split("|").filter(Boolean)) {
+      const t = this.heldOne(h);
+      if (!t) { rest.push(h); continue; }
+      if (path === "delete") {
+        this.store.endTorrent(t.hash, "removed", "Removed by the app while held");
+        this.store.event(null, "removed", `torrent ${t.name}: removed by the app while held`);
+      } else if (path === "setCategory") this.store.setTorrentCat(t.hash, form.get("category") ?? null);
+    }
+    return { rest: rest.length ? rest.join("|") : null };
+  }
+
+  /** Sends one held torrent to the client, with the add form it came with. */
+  async #release(t) {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(JSON.parse(t.fields || "{}"))) fd.append(k, v);
+    if (t.link) fd.append("urls", t.link);
+    else {
+      const file = this.store.torrentFile(t.hash);
+      if (!file) {
+        this.store.endTorrent(t.hash, "removed", "Its .torrent file is missing");
+        return;
+      }
+      fd.append("torrents", new Blob([file]), t.file_name ?? `${t.hash}.torrent`);
+    }
+    const req = new Response(fd);
+    const r = await this.upstream.call("POST", "torrents/add", "", { "content-type": req.headers.get("content-type") }, Buffer.from(await req.arrayBuffer()));
+    const text = r.body.toString().trim();
+    if (r.status !== 200 || text === "Fails.") throw new Error(`torrent client refused the add (${r.status} ${text.slice(0, 80)})`);
+    this.store.endTorrent(t.hash, "released");
+    this.store.event(null, "released", `torrent ${t.name}`);
+    this.log("released", `torrent ${t.name}`);
+  }
+
+  /** The periodic pass: release held torrents, oldest first, while the client has room. */
+  tick() {
+    return this.#serial(async () => {
+      const held = this.store.heldTorrents();
+      if (!held.length) return;
+      const max = this.cfg.torrentMaxActive;
+      let n;
+      try {
+        n = max ? await this.active({ fresh: true }) : 0;
+      } catch (err) {
+        for (const t of held) this.store.setTorrentReason(t.hash, `Torrent client unreachable (${err.message})`);
+        return;
+      }
+      for (const t of held) {
+        if (max && n >= max) {
+          this.store.setTorrentReason(t.hash, `Torrent client has ${n} of ${max} downloading`);
+          continue;
+        }
+        try {
+          await this.#release(t);
+          n++;
+        } catch (err) {
+          this.store.setTorrentReason(t.hash, err.message);
+          this.log("release-error", `torrent ${t.name}`, err.message);
+          return; // keep the order: the next one waits until this one goes
+        }
+      }
+      this.measured = null;
+    });
+  }
+}

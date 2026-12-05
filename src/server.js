@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createSabHandler } from "./sab.js";
 import { createQbitHandler, QbitUpstream } from "./qbit.js";
+import { TorrentGate } from "./torrentgate.js";
 import { applySettings, settingsOverrides, editableValues } from "./config.js";
 import { releaseOrder } from "./rules.js";
 
@@ -65,9 +66,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   }
   const sab = createSabHandler({ engine, store, upstream, cfg, getApiKey: () => apiKey });
   // engine.fetchFn is used so tests can stand in for the torrent client the same way they do for the apps.
-  const qbit = cfg.torrentUrl
-    ? createQbitHandler({ upstream: new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }), getApiKey: () => apiKey })
-    : null;
+  const qbUp = cfg.torrentUrl ? new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
+  const torrentGate = qbUp ? new TorrentGate({ cfg, store, upstream: qbUp, log }) : null;
+  const qbit = qbUp ? createQbitHandler({ upstream: qbUp, getApiKey: () => apiKey, gate: torrentGate }) : null;
 
   const send = (res, status, type, body) => {
     res.writeHead(status, { "content-type": type, "cache-control": "no-store" });
@@ -122,6 +123,8 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       "# TYPE throttlearr_held_bytes gauge", `throttlearr_held_bytes ${rows.reduce((t, j) => t + (j.size ?? 0), 0)}`,
       "# TYPE throttlearr_oldest_held_seconds gauge", `throttlearr_oldest_held_seconds ${oldest === Infinity ? 0 : Math.round((Date.now() - oldest) / 1000)}`,
       "# TYPE throttlearr_held_jobs gauge", `throttlearr_held_jobs ${held}`,
+      "# HELP throttlearr_held_torrents Torrents held by the qBittorrent front",
+      "# TYPE throttlearr_held_torrents gauge", `throttlearr_held_torrents ${store.heldTorrents().length}`,
       "# TYPE throttlearr_upstream_up gauge", `throttlearr_upstream_up ${l.ok ? 1 : 0}`,
       "# TYPE throttlearr_upstream_active_jobs gauge", `throttlearr_upstream_active_jobs ${l.active}`,
       "# TYPE throttlearr_upstream_bytes_left gauge", `throttlearr_upstream_bytes_left ${l.bytesLeft ?? 0}`,
@@ -138,7 +141,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       if (path === "/health") {
         // Healthy means "the gate itself works". An upstream outage shows in the body but does not fail the check,
         // or Docker would restart the gate and lose nothing but time while the client is the thing that is down.
-        return sendJson(res, { status: "ok", upstream: engine.last.ok, held: store.heldCount(), version });
+        return sendJson(res, { status: "ok", upstream: engine.last.ok, held: store.heldCount(), ...(torrentGate ? { torrentsHeld: store.heldTorrents().length } : {}), version });
       }
       if (path === "/metrics") return send(res, 200, "text/plain; version=0.0.4", metrics());
 
@@ -227,6 +230,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       sendJson(res, { status: false, error: err.message }, err.code === 413 ? 413 : 500);
     }
   });
+  server.torrentGate = torrentGate;
   server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
   return server;
 }

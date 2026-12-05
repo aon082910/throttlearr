@@ -40,6 +40,10 @@ server.listen(cfg.port, () => {
     log(`Web page login: could not write ${LOGIN_FILE} (${err.message}). Set UI_USER and UI_PASSWORD to choose your own login.`);
   }
   engine.start();
+  if (server.torrentGate) {
+    log(`Torrents: qBittorrent API in front of ${cfg.torrentUrl}; ${cfg.torrentMaxActive ? `held while ${cfg.torrentMaxActive} are downloading` : "nothing held (TORRENT_MAX_ACTIVE=0)"}.`);
+    setInterval(() => server.torrentGate.tick().catch((err) => log("torrents", err.message)), cfg.tickMs).unref();
+  }
 });
 
 // Docker sends SIGTERM on stop. Held jobs are in SQLite already, so there is nothing to flush; just close cleanly.

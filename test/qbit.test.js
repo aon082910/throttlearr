@@ -14,7 +14,7 @@ import { startFakeSab } from "./fakeSab.js";
 
 /** A pretend torrent client with the qBittorrent API and a cookie login (as rdt-client does it). */
 async function startFakeQbit({ user = "rdt", password = "rdt-pass" } = {}) {
-  const state = { calls: [], cookie: "RDT=c1", logins: 0, torrents: [{ hash: "abc123", name: "Some.Torrent", state: "downloading", category: "radarr" }], adds: [] };
+  const state = { calls: [], cookie: "RDT=c1", logins: 0, torrents: [{ hash: "abc123", name: "Some.Torrent", state: "downloading", category: "radarr" }], adds: [], other: [] };
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
@@ -32,6 +32,8 @@ async function startFakeQbit({ user = "rdt", password = "rdt-pass" } = {}) {
     if (req.headers.cookie !== state.cookie) { res.writeHead(403); return res.end("Forbidden"); }
     if (path === "/api/v2/torrents/info") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify(state.torrents)); }
     if (path === "/api/v2/torrents/add") { state.adds.push({ type: req.headers["content-type"], body }); return res.end("Ok."); }
+    if (path === "/api/v2/app/preferences") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ save_path: "/data/downloads" })); }
+    if (path.startsWith("/api/v2/torrents/")) { state.other.push({ path, body: body.toString() }); return res.end(""); }
     res.writeHead(404);
     res.end("Not Found");
   });
@@ -48,7 +50,7 @@ async function boot(env = {}) {
   const server = createServer({ cfg, store, engine, upstream: engine.upstream, version: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  return { base, cfg, async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); await sab.close(); } };
+  return { base, cfg, store, gate: server.torrentGate, async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); await sab.close(); } };
 }
 
 const form = (o) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o) });
@@ -103,4 +105,86 @@ test("a torrent client that is down answers 502; its login is never exported", a
   const text = (await (await fetch(`${g.base}/_/settings/export`, { headers: ui })).text()) + (await (await fetch(`${g.base}/_/state`, { headers: ui })).text());
   assert.ok(!text.includes("rdt-secret"));
   assert.throws(() => loadConfig({ TORRENT_UPSTREAM_URL: "rdtclient:6500" }), /TORRENT_UPSTREAM_URL/);
+});
+
+const MAGNET = "magnet:?xt=urn:btih:C12FE1C06BBA254A9DC9F519B335AA7C1367A88A&dn=Film.2020.1080p";
+const HASH = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+const tfile = (name) => Buffer.from(`d4:infod6:lengthi1000e4:name${name.length}:${name}12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee`, "latin1");
+
+test("held while the torrent client is full: listed as queued, answered for, then released in order", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", TORRENT_MAX_ACTIVE: "1" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const auth = { authorization: "Bearer front" };
+
+  // The client has one downloading: a magnet is held, the client never sees it.
+  assert.equal(await (await fetch(`${g.base}/api/v2/torrents/add`, { ...form({ urls: MAGNET, category: "radarr", stopped: "false" }), headers: { ...auth, "content-type": "application/x-www-form-urlencoded" } })).text(), "Ok.");
+  // A .torrent file behind it.
+  const fd = new FormData();
+  fd.append("torrents", new Blob([tfile("Show.S01.1080p")]), "show.torrent");
+  fd.append("category", "sonarr");
+  assert.equal(await (await fetch(`${g.base}/api/v2/torrents/add`, { method: "POST", headers: auth, body: fd })).text(), "Ok.");
+  assert.equal(qb.state.adds.length, 0);
+  assert.equal(g.store.heldTorrents().length, 2);
+
+  // The app lists its category: the client's torrent and the held one, queued, under the hash it worked out.
+  const list = await (await fetch(`${g.base}/api/v2/torrents/info?category=radarr`, { headers: auth })).json();
+  const held = list.find((x) => x.hash === HASH);
+  assert.equal(held.state, "queuedDL");
+  assert.equal(held.save_path, "/data/downloads");
+  assert.equal(held.name, "Film.2020.1080p");
+  assert.ok(list.some((x) => x.hash === "abc123"));
+  assert.ok(!list.some((x) => x.category === "sonarr"), "category filter kept");
+  // Right after the add the app waits for properties, then sets limits and priority: answered here.
+  assert.equal((await (await fetch(`${g.base}/api/v2/torrents/properties?hash=${HASH}`, { headers: auth })).json()).hash, HASH);
+  assert.equal((await fetch(`${g.base}/api/v2/torrents/topPrio`, { ...form({ hashes: HASH }), headers: { ...auth, "content-type": "application/x-www-form-urlencoded" } })).status, 200);
+  assert.equal(qb.state.other.length, 0, "nothing about a held torrent reaches the client");
+  const sh = g.store.heldTorrents().find((x) => x.cat === "sonarr");
+  const files = await (await fetch(`${g.base}/api/v2/torrents/files?hash=${sh.hash}`, { headers: auth })).json();
+  assert.deepEqual(files.map((f) => [f.name, f.size]), [["Show.S01.1080p", 1000]]);
+
+  // Still full: nothing goes. Then the client's torrent finishes: both go, oldest first, as they came.
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 0);
+  qb.state.torrents[0].state = "uploading";
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 1, "one slot: the magnet only");
+  const first = qb.state.adds[0].body.toString();
+  assert.ok(first.includes(MAGNET) && first.includes("radarr") && first.includes('name="stopped"'));
+  qb.state.torrents.push({ hash: HASH, state: "uploading", category: "radarr" });
+  await g.gate.tick();
+  assert.equal(qb.state.adds.length, 2);
+  assert.ok(qb.state.adds[1].body.includes(tfile("Show.S01.1080p")), "the .torrent file as it came");
+  assert.ok(qb.state.adds[1].body.toString().includes('filename="show.torrent"'));
+  assert.equal(g.store.heldTorrents().length, 0);
+});
+
+test("a held torrent the app deletes is dropped here; other hashes go on; no limit holds nothing", async (t) => {
+  const qb = await startFakeQbit();
+  const g = await boot({ TORRENT_UPSTREAM_URL: qb.url, TORRENT_UPSTREAM_USER: "rdt", TORRENT_UPSTREAM_PASSWORD: "rdt-pass", TORRENT_MAX_ACTIVE: "1" });
+  t.after(async () => { await g.close(); await qb.close(); });
+  const post = (p, o) => fetch(`${g.base}/api/v2/${p}`, { ...form(o), headers: { authorization: "Bearer front", "content-type": "application/x-www-form-urlencoded" } });
+  await post("torrents/add", { urls: MAGNET, category: "radarr" });
+  assert.equal((await post("torrents/delete", { hashes: `${HASH}|abc123`, deleteFiles: "true" })).status, 200);
+  assert.equal(g.store.torrent(HASH).state, "removed");
+  assert.deepEqual(qb.state.other.map((x) => [x.path, new URLSearchParams(x.body).get("hashes")]), [["/api/v2/torrents/delete", "abc123"]]);
+
+  g.cfg.torrentMaxActive = null;
+  await post("torrents/add", { urls: MAGNET, category: "radarr" });
+  assert.equal(qb.state.adds.length, 1, "no limit: passed straight on");
+});
+
+test("info-hash: magnet in hex or base32, and the SHA-1 of a .torrent file's info dictionary", async () => {
+  const { magnetInfo, torrentInfo } = await import("../src/torrent.js");
+  const { createHash } = await import("node:crypto");
+  const hex = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
+  const b32 = (h) => { const bits = [...Buffer.from(h, "hex")].map((b) => b.toString(2).padStart(8, "0")).join(""); return bits.match(/.{5}/g).map((x) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[parseInt(x, 2)]).join(""); };
+  assert.equal(magnetInfo(`magnet:?xt=urn:btih:${hex.toUpperCase()}`).hash, hex);
+  assert.equal(magnetInfo(`magnet:?dn=x&xt=urn:btih:${b32(hex)}`).hash, hex);
+  assert.equal(magnetInfo("https://indexer/download/1"), null);
+  const info = "d6:lengthi5e4:name1:a12:piece lengthi16384e6:pieces20:bbbbbbbbbbbbbbbbbbbbe";
+  const file = Buffer.from(`d7:comment3:hey4:info${info}e`, "latin1");
+  assert.equal(torrentInfo(file).hash, createHash("sha1").update(Buffer.from(info, "latin1")).digest("hex"));
+  assert.throws(() => torrentInfo(Buffer.from("d4:infoi1e")), /bad torrent file/);
+  assert.throws(() => torrentInfo(Buffer.from("l".repeat(100000))), /bad torrent file/, "deep nesting is refused, not a stack overflow");
 });

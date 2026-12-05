@@ -22,9 +22,9 @@ rdt-client (`QBittorrentController.cs`) answers all of the calls above. Its logi
 
 ## Stages
 
-1. **Pass-through (done, 0.5.0 when released).** Every call goes to the torrent client as it came, with
+1. **Pass-through (done, 0.5.0).** Every call goes to the torrent client as it came, with
    Throttlearr's own login there (`TORRENT_UPSTREAM_USER` / `_PASSWORD`). The apps log in with Throttlearr's API key.
-2. **Hold and release.**
+2. **Hold and release (done, 0.5.0).** `src/torrent.js` (hash), `src/torrentgate.js`, table `torrents`.
    - `torrents/add`: work out the hash. A magnet has `xt=urn:btih:` (40 hex, or 32 base32). A `.torrent` file
      needs a bencode parser and the SHA-1 of its `info` dict. An `http` link (rare: Radarr fetches those itself
      and uploads the file) is passed through unheld.

@@ -100,6 +100,9 @@ export function loadConfig(env = process.env) {
     torrentUrl,
     torrentUser: env.TORRENT_UPSTREAM_USER ?? "",
     torrentPassword: env.TORRENT_UPSTREAM_PASSWORD ?? "",
+    // Torrents still downloading in the torrent client before new ones are held (0 = never hold). A debrid plan caps
+    // active torrents: set this at or under that cap.
+    torrentMaxActive: limit("TORRENT_MAX_ACTIVE", 0),
     apiKey: env.API_KEY ?? "", // empty: generated on first start and kept in the database
     uiUser: env.UI_USER ?? "",
     uiPassword: env.UI_PASSWORD ?? "",

@@ -52,6 +52,46 @@ export class Store {
     for (const [c, t] of [["refused", "TEXT"], ["replace", "TEXT"], ["replace_key", "TEXT"], ["replace_tries", "INTEGER NOT NULL DEFAULT 0"], ["replace_with", "TEXT"]]) {
       if (!cols.includes(c)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${c} ${t}`);
     }
+    // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
+    // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS torrents (
+        hash TEXT PRIMARY KEY, name TEXT NOT NULL, cat TEXT, size INTEGER, link TEXT, file_name TEXT, fields TEXT,
+        state TEXT NOT NULL, reason TEXT, created INTEGER NOT NULL, released_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS torrents_state ON torrents(state);
+    `);
+  }
+
+  /** t: {hash, name, cat, size, link, fileName, fields, file?: Buffer, reason} */
+  holdTorrent(t, now = Date.now()) {
+    this.db.prepare(
+      `INSERT INTO torrents(hash, name, cat, size, link, file_name, fields, state, reason, created) VALUES(?,?,?,?,?,?,?,'held',?,?)
+       ON CONFLICT(hash) DO UPDATE SET name = excluded.name, cat = excluded.cat, size = excluded.size, link = excluded.link,
+         file_name = excluded.file_name, fields = excluded.fields, state = 'held', reason = excluded.reason, created = excluded.created, released_at = NULL`
+    ).run(t.hash, t.name, t.cat ?? null, t.size ?? null, t.link ?? null, t.fileName ?? null, JSON.stringify(t.fields ?? {}), t.reason ?? null, now);
+    if (t.file) writeFileSync(join(this.heldDir, `${t.hash}.torrent`), t.file);
+  }
+  heldTorrents() {
+    return this.db.prepare("SELECT * FROM torrents WHERE state = 'held' ORDER BY created").all();
+  }
+  torrent(hash) {
+    return this.db.prepare("SELECT * FROM torrents WHERE hash = ?").get(String(hash).toLowerCase()) ?? null;
+  }
+  torrentFile(hash) {
+    const p = join(this.heldDir, `${hash}.torrent`);
+    return existsSync(p) ? readFileSync(p) : null;
+  }
+  /** state: released | removed. The kept file goes. */
+  endTorrent(hash, state, reason = null, now = Date.now()) {
+    this.db.prepare("UPDATE torrents SET state = ?, reason = COALESCE(?, reason), released_at = ? WHERE hash = ?").run(state, reason, now, hash);
+    rmSync(join(this.heldDir, `${hash}.torrent`), { force: true });
+  }
+  setTorrentReason(hash, reason) {
+    this.db.prepare("UPDATE torrents SET reason = ? WHERE hash = ?").run(reason, hash);
+  }
+  setTorrentCat(hash, cat) {
+    this.db.prepare("UPDATE torrents SET cat = ? WHERE hash = ?").run(cat, hash);
   }
 
   kvGet(k, def = null) {
