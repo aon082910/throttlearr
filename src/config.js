@@ -34,7 +34,7 @@ export function parseCategoryLimits(text) {
 }
 
 /** Settings the web page may change. Saved values sit on top of the environment, so a reset brings the env back. */
-export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "WEEKLY_SUMMARY", "ARTICLE_CHECK", "BACKLOG_AUTO", "SPEED_ALERT_MIN", "SPEED_ALERT_MBS", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED"];
+export const EDITABLE = ["COUNT_MODE", "SEND_PRIORITY", "MAX_ACTIVE", "MAX_ACTIVE_GB", "ADDS_PER_HOUR", "MIN_FREE_GB", "SCHEDULE", "CATEGORY_LIMITS", "MAX_HELD_HOURS", "MIN_NZB_MB", "ALERT_HELD", "NAME_CHECK", "LANGUAGE_CHECK", "WEEKLY_SUMMARY", "ARTICLE_CHECK", "BACKLOG_AUTO", "SPEED_ALERT_MIN", "SPEED_ALERT_MBS", "FAIR_SHARE", "SIZE_CHECK", "STUCK_HOURS", "DROP_SUPERSEDED", "REPLACE_REFUSED", "MEDIA_CHECK"];
 
 /** The settings the page shows, in the same text form as the environment variables. */
 export function editableValues(cfg) {
@@ -63,6 +63,7 @@ export function editableValues(cfg) {
     STUCK_HOURS: String(cfg.stuckHours),
     DROP_SUPERSEDED: cfg.dropSuperseded ? "on" : "off",
     REPLACE_REFUSED: cfg.replaceRefused ? "on" : "off",
+    MEDIA_CHECK: cfg.mediaCheck,
   };
 }
 
@@ -197,13 +198,16 @@ export function loadConfig(env = process.env) {
     // results, the first release it accepts that Throttlearr would not refuse is grabbed through the app, then the
     // refused one is reported failed. Needs the app's URL and key.
     replaceRefused: oneOf("REPLACE_REFUSED", ["on", "off"], "on") === "on",
+    // Look inside a finished download (audio languages, length) before the app imports it. Needs an app and the
+    // downloads folder at DOWNLOAD_PATH. warn: only report; reject: tell the app it failed.
+    mediaCheck: oneOf("MEDIA_CHECK", ["off", "warn", "reject"], "warn"),
   };
   // Kept (not enumerable, never sent anywhere) so saved web-page settings can be laid over the same environment.
   Object.defineProperty(cfg, "env", { value: env, enumerable: false });
   return cfg;
 }
 
-const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "weeklySummary", "articleCheck", "backlogAuto", "speedAlertMin", "speedAlertMBs", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused"];
+const EDIT_FIELDS = ["countMode", "sendPriority", "maxActive", "maxActiveBytes", "addsPerHour", "minFreeBytes", "windows", "categoryLimits", "maxHeldMs", "minPayloadBytes", "alertHeld", "nameCheck", "languageCheck", "weeklySummary", "articleCheck", "backlogAuto", "speedAlertMin", "speedAlertMBs", "fairShare", "sizeCheck", "stuckHours", "dropSuperseded", "replaceRefused", "mediaCheck"];
 
 /**
  * Lay saved web-page settings (env-style text, e.g. {MAX_ACTIVE: "5"}) over the environment and update cfg in place,

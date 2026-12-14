@@ -139,6 +139,7 @@ const FIELDS = [
   ["STUCK_HOURS", "Fail a sent job with no progress for this many hours (0 = off)"],
   ["DROP_SUPERSEDED", "Drop a held grab when the app grabs the same movie or episode again (on, off)"],
   ["REPLACE_REFUSED", "Replace refused grabs through the app (on, off)"],
+  ["MEDIA_CHECK", "Media check: probe the audio of finished downloads (off, warn, reject; needs the downloads folder)"],
 ];
 let editing = false;
 function renderSettings(st) {
@@ -177,7 +178,10 @@ function render(s) {
     stat(s.countMode === "own" ? "Our jobs in SABnzbd" : "Jobs in SABnzbd", u.active + (s.limits.maxActive ? " / " + s.limits.maxActive : "")),
     stat("Left to download", fmtGB(u.bytesLeft)),
     stat("Held here", String(s.held.length), s.held.length ? "warn" : ""),
-    stat("Last 24 h", (s.day.released ?? 0) + " sent, " + ((s.day.rejected ?? 0) + (s.day.replaced ?? 0)) + " refused" + (s.day.replaced ? " (" + s.day.replaced + " replaced)" : "") + (s.day.superseded ? ", " + s.day.superseded + " superseded" : ""))
+    stat("Last 24 h", (s.day.released ?? 0) + " sent, " + ((s.day.rejected ?? 0) + (s.day.replaced ?? 0)) + " refused" + (s.day.replaced ? " (" + s.day.replaced + " replaced)" : "") + (s.day.superseded ? ", " + s.day.superseded + " superseded" : "")
+      + (s.day["media-warn"] ? ", " + s.day["media-warn"] + " audio warnings" : "")
+      + (s.day["media-refused"] ? ", " + s.day["media-refused"] + " audio refusals" : "")
+      + (s.day["media-skipped"] ? ", " + s.day["media-skipped"] + " audio not checked" : ""))
   );
   if (u.error) $("stats").append(el("div", u.error, "bad"));
   for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).checked = s.flags[k];

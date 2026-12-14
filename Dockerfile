@@ -2,8 +2,8 @@
 # node:22-alpine ships Node 22 with node:sqlite built in (>= 22.13), which is why there is nothing to compile.
 FROM node:22-alpine
 
-# tzdata makes the TZ variable work (the SCHEDULE uses local time). su-exec drops root to the PUID/PGID Unraid expects (99:100 = nobody:users) after fixing /config ownership.
-RUN apk add --no-cache su-exec tzdata
+# tzdata makes the TZ variable work (the SCHEDULE uses local time). su-exec drops root to the PUID/PGID Unraid expects (99:100 = nobody:users) after fixing /config ownership. ffmpeg brings ffprobe for MEDIA_CHECK.
+RUN apk add --no-cache su-exec tzdata ffmpeg
 
 ARG VERSION=dev
 ARG GIT_COMMIT=unknown

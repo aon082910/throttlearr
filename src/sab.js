@@ -1,4 +1,5 @@
 import { orderHeld } from "./rules.js";
+import { MediaCheck } from "./mediacheck.js";
 // The front door: what Sonarr, Radarr and friends see. It speaks the SABnzbd API (GET/POST /api?mode=...).
 // Only the calls the apps really use are implemented; a short list of read-only calls is passed to the real SABnzbd.
 //
@@ -14,6 +15,8 @@ const json = (obj, status = 200) => ({ status, type: "application/json", body: B
 const DELETE_TIMEOUT_MS = 90_000;
 
 export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
+  const media = new MediaCheck({ engine, store, upstream, cfg });
+
   /** held-id -> real id (only for released jobs); anything else is already a real id or a local one */
   const toUpstream = (id) => {
     const j = store.get(id);
@@ -134,7 +137,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     for (const k of ["category", "search", "failed_only"]) if (q[k] !== undefined && q[k] !== "") params[k] = q[k];
     if (q.nzo_ids) params.nzo_ids = String(q.nzo_ids).split(",").map(toUpstream).join(",");
     const real = await upstream.history(params); // unreachable: an error, as for the queue
-    const theirs = limit && realLimit === 0 ? [] : (real.slots ?? []).map((s) => ({ ...s, nzo_id: toApp(s.nzo_id) }));
+    const theirs = limit && realLimit === 0 ? [] : (real.slots ?? []).map((s) => ({ ...media.review(s), nzo_id: toApp(s.nzo_id) }));
     const realCount = Number(real.noofslots ?? (real.slots ?? []).length) || 0;
     return json({ history: { ...real, noofslots: local.length + realCount, slots: [...localPage.map(failedSlot), ...theirs] } });
   }
@@ -186,6 +189,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
     const id = String(q.value ?? "");
     if (!id) return json({ status: false, error: "No job given" });
     const j = store.get(id);
+    if (j) store.update(j.id, { media_check: null, media_seen: null }); // a retried download is checked again
     if (j && j.state !== "released") return json(engine.retry(id, nzb));
     const res = await upstream.retry({ value: toUpstream(id), password: q.password, nzb });
     const newId = res?.nzo_id ?? null;
@@ -197,7 +201,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
    * @param {Record<string,string>} q   merged query + form fields
    * @param {Buffer|null} nzb           the uploaded file, for mode=addfile
    */
-  return async function handle(q, nzb) {
+  async function handle(q, nzb) {
     if (q.apikey !== getApiKey()) {
       // SABnzbd answers a bad key with a plain error object; version and auth are open in the real thing.
       if (q.mode !== "version" && q.mode !== "auth") return json({ status: false, error: "API Key Incorrect" }, 200);
@@ -244,5 +248,7 @@ export function createSabHandler({ engine, store, upstream, cfg, getApiKey }) {
       if (err.sabError) return json({ status: false, error: err.sabError }, 200);
       return json({ status: false, error: `Throttlearr could not reach the download client: ${err.message}` }, 200);
     }
-  };
+  }
+  handle.media = media;
+  return handle;
 }

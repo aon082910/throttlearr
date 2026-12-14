@@ -15,7 +15,7 @@ export class Notifier {
     return Boolean(this.url);
   }
 
-  /** kind: rejected | expired | upstream-down | upstream-up | held-high; text: one line for people. */
+  /** kind: rejected | expired | upstream-down | upstream-up | held-high | media-check; text: one line for people. */
   push(kind, text) {
     if (!this.enabled) return;
     this.pending.push({ kind, text, at: Date.now() });

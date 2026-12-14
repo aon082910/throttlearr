@@ -154,6 +154,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       ...counter("duplicates_total", "Grabs answered with an already held job since start", c.duplicates),
       ...counter("name_mismatch_total", "Held movie grabs whose name did not match the movie in Radarr since start", c.nameMismatch),
       ...counter("replaced_total", "Refused grabs replaced by another release through the app since start", c.replaced),
+      ...counter("media_refused_total", "Finished downloads reported failed by the media check since start", c.mediaRefused),
+      ...counter("media_warned_total", "Finished downloads the media check would refuse (warn only) since start", c.mediaWarned),
+      ...counter("media_skipped_total", "Finished downloads the media check could not judge since start", c.mediaSkipped),
       ...counter("url_fetch_failed_total", "NZB URLs that could not be fetched for checking since start", c.urlFetchFailed),
       "# TYPE throttlearr_held_bytes gauge", `throttlearr_held_bytes ${rows.reduce((t, j) => t + (j.size ?? 0), 0)}`,
       "# TYPE throttlearr_oldest_held_seconds gauge", `throttlearr_oldest_held_seconds ${oldest === Infinity ? 0 : Math.round((Date.now() - oldest) / 1000)}`,
@@ -282,6 +285,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     }
   });
   server.torrentGate = torrentGate;
+  server.media = sab.media;
   server.backlog = backlog;
   server.report = report;
   server.on("close", () => {

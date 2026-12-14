@@ -44,6 +44,7 @@ services:
       # TORRENT_UPSTREAM_USER: ""
       # TORRENT_UPSTREAM_PASSWORD: ""
       # LANGUAGE_CHECK: "on"                   # with NAME_CHECK: English or the original language
+      # MEDIA_CHECK: "warn"                    # probe the audio of finished downloads (off, warn, reject)
       # WEEKLY_SUMMARY: "on"                  # Sunday summary to the event log and webhook
       # ARTICLE_CHECK: "off"                  # off, warn or reject: sample the posts on the news server first
       # BACKLOG_AUTO: "off"                   # off or safe: nightly removal of language, missing and duplicate jobs
@@ -57,4 +58,4 @@ services:
       TZ: "America/New_York"
     volumes:
       - ./throttlearr-config:/config
-      # - /path/to/sabnzbd/downloads:/downloads:ro   # only for MIN_FREE_GB
+      # - /path/to/sabnzbd/downloads:/downloads:ro   # completed folder: MEDIA_CHECK, MIN_FREE_GB

@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.js";
 import { Store } from "./store.js";
@@ -39,6 +40,16 @@ server.listen(cfg.port, () => {
   if (cfg.nameCheck !== "off") log(Object.values(cfg.apps).some((a) => a.url && a.key) ? `Name check (${cfg.nameCheck}): held movie grabs are compared with the movie the app grabbed them for${cfg.languageCheck ? "; movie and TV grabs need English or the original language" : ""}.` : "Name check is off: set RADARR_URL and RADARR_API_KEY (and SONARR_URL...) to turn it on.");
   const apps = Object.entries(cfg.apps).filter(([, a]) => a.url && a.key).map(([n]) => n);
   log(apps.length ? `Apps: ${apps.join(", ")}. Refused grabs are ${cfg.replaceRefused ? "replaced through the app that grabbed them" : "reported failed (REPLACE_REFUSED=off)"}.` : "No *arr app set (RADARR_URL, SONARR_URL, LIDARR_URL, WHISPARR_URL and their _API_KEY): refused grabs are reported failed.");
+  if (cfg.mediaCheck !== "off" && apps.length && cfg.upstreamType === "sabnzbd") {
+    // Said loudly: without the folder or ffprobe every download passes unchecked.
+    try {
+      readdirSync(cfg.downloadPath);
+      log(`Media check (${cfg.mediaCheck}): finished downloads under ${cfg.downloadPath} are probed for audio language before the apps import them.`);
+    } catch (err) {
+      log(`Media check cannot run: ${cfg.downloadPath} is not readable (${err.code}). Map SABnzbd's completed-downloads folder there.`);
+    }
+    execFile("ffprobe", ["-version"], (err) => err && log("Media check cannot run: ffprobe is not installed."));
+  }
   log("Open the web page to see the API key your apps must use.");
   try {
     if (writeLoginFile(cfg.configDir, server.ui)) log(`Web page login: user "${server.ui.user}", generated password in ${LOGIN_FILE} in the config folder (set UI_USER and UI_PASSWORD to choose your own).`);

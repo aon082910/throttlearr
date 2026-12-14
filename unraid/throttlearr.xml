@@ -30,8 +30,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Category>Downloaders: Tools:Utilities</Category>
   <ExtraSearchTerms>sonarr radarr lidarr readarr sabnzbd usenet nzb queue limit throttle gate proxy download client schedule arr</ExtraSearchTerms>
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
-  <Date>2026-12-04</Date>
+  <Date>2026-12-14</Date>
   <Changes>
+### 2026-12-14 (0.15.0)
+- New: media check (MEDIA_CHECK=warn by default). A finished download is probed for its audio languages before Sonarr or Radarr import it, so a release with no language in its name and no English audio is reported (reject: reported failed). Needs the completed downloads folder mapped to /downloads, read only; without it the check passes everything and says so in the log.
 ### 2026-12-05 (0.14.2)
 - With a failover client the long SABnzbd delete timeout is passed on too (latent: failover is off).
 ### 2026-12-05 (0.14.1)
@@ -266,7 +268,7 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
 
   <Config Name="Downloads folder (read only)" Target="/downloads" Default="" Mode="ro"
-          Description="Optional: the folder SABnzbd downloads into, read only. Only used to measure free space for the setting above."
+          Description="Optional: SABnzbd's completed downloads folder, read only. Used by the media check (it must be the same folder SABnzbd calls its completed folder) and to measure free space for the setting above."
           Type="Path" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Max hours held" Target="MAX_HELD_HOURS" Default="0" Mode=""
@@ -341,6 +343,10 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Config Name="Language check" Target="LANGUAGE_CHECK" Default="on" Mode=""
           Description="on = with the name check on (warn or reject), a held movie or TV grab must have English or the title's original language, as Radarr or Sonarr reads it from the name. GERMAN.DL (German + English) passes; GERMAN or ITA alone does not. off = language not checked."
           Type="Variable" Display="advanced" Required="false" Mask="false">on</Config>
+
+  <Config Name="Media check" Target="MEDIA_CHECK" Default="warn" Mode=""
+          Description="Looks inside a finished download before Sonarr or Radarr import it (needs an app above and the Downloads folder). One audio track must be English, the title's original language, or untagged; a TV episode with untagged audio must not be far longer than listed. warn = only report; reject = tell the app the download failed, so it searches again; off = no check. Meanwhile the app shows the job as downloading."
+          Type="Variable" Display="advanced" Required="false" Mask="false">warn</Config>
 
   <Config Name="Drop superseded grabs" Target="DROP_SUPERSEDED" Default="on" Mode=""
           Description="on: when the app grabs the same movie or episode again while an older grab of it is still held here (the app picked a better release), the older one is dropped. Needs the app set (name check lookup)"

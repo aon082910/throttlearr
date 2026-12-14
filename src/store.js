@@ -59,6 +59,12 @@ export class Store {
     // 0.13.0: article check result ("ok 0/20", "none", "warn: <reason>") and lookups tried.
     if (!cols.includes("article_check")) this.db.exec("ALTER TABLE jobs ADD COLUMN article_check TEXT");
     if (!cols.includes("article_tries")) this.db.exec("ALTER TABLE jobs ADD COLUMN article_tries INTEGER NOT NULL DEFAULT 0");
+    // 0.15.0: media check of a finished download. media_check = "ok", "warn: <reason>", "refused: <reason>" or
+    // "skip: <reason>" (null = not judged); media_seen = when it was first seen finished; media_key and media_at = what
+    // it was grabbed for and when it was judged, for the cap on refusals.
+    for (const [c, t] of [["media_check", "TEXT"], ["media_seen", "INTEGER"], ["media_key", "TEXT"], ["media_at", "INTEGER"]]) {
+      if (!cols.includes(c)) this.db.exec(`ALTER TABLE jobs ADD COLUMN ${c} ${t}`);
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS events_ts ON events(ts)"); // 0.8.1: the 24-hour counts on every page read
     // 0.5.0: torrents held by the qBittorrent front, kept apart from the SABnzbd jobs. hash = info-hash (lower case);
     // fields = the add form's other fields (JSON); link = a magnet link, or null when a .torrent file is kept.
@@ -122,6 +128,14 @@ export class Store {
   /** Jobs refused by Throttlearr's checks since a time (for the indexer report). */
   refusedSince(ts) {
     return this.db.prepare("SELECT id, refused FROM jobs WHERE refused IS NOT NULL AND created >= ?").all(ts);
+  }
+
+  /** Keep the first media verdict of a job. false when it already has one. */
+  setMediaCheck(id, check, key = null, now = Date.now()) {
+    return this.db.prepare("UPDATE jobs SET media_check = ?, media_key = ?, media_at = ? WHERE id = ? AND media_check IS NULL").run(check, key, now, id).changes === 1;
+  }
+  mediaRefusedSince(key, ts) {
+    return this.db.prepare("SELECT COUNT(*) AS c FROM jobs WHERE media_key = ? AND media_check LIKE 'refused:%' AND media_at >= ?").get(key, ts).c;
   }
 
   /** Events per kind since a time: {released: 40, rejected: 3, ...}. */

@@ -65,7 +65,7 @@ export class Engine {
   constructor({ cfg, store, upstream, now = () => new Date(), freeBytes = diskFree, log = () => {}, notify = { push() {} }, fetchFn = fetch }) {
     Object.assign(this, { cfg, store, upstream, now, freeBytes, log, notify, fetchFn });
     // Counted since start (Prometheus copes with the reset on restart).
-    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0, nameMismatch: 0, replaced: 0 };
+    this.counters = { sent: 0, released: 0, rejected: 0, expired: 0, duplicates: 0, urlFetched: 0, urlFetchFailed: 0, nameMismatch: 0, replaced: 0, mediaRefused: 0, mediaWarned: 0, mediaSkipped: 0 };
     this.heldAlerted = false;
     this.chain = Promise.resolve();
     this.last = { ok: null, error: null, active: 0, bytesLeft: null, paused: false, at: 0 };
