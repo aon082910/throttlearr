@@ -1,6 +1,6 @@
 # Media check: rejecting releases without English audio
 
-Status: built in 0.15.0 on 2026-12-14 (`src/mediacheck.js`), with `MEDIA_CHECK=warn` as the default. Not pushed, not deployed.
+Status: built in 0.15.0 on 2026-12-14 (`src/mediacheck.js`), with `MEDIA_CHECK=warn` as the default. Pushed (tag v0.15.0) and deployed to Unraid the same day.
 
 As built: a job is held as `Verifying` for at most 10 minutes, then passes unchecked. After 3 refusals in a day for one movie or episode, the check only warns. The sections below are the proposal it was built from.
 
