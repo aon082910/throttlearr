@@ -24,11 +24,19 @@ export const newAccountName = (cfg) => (cfg.authUsername || "").trim() || DEFAUL
  * 30 s) and logs a new setup code.
  */
 export function resetPassword(store, cfg) {
-  store.kvDelete("authHash");
-  store.kvDelete("uiPassword");
-  store.kvSet("authUser", newAccountName(cfg));
-  store.kvSet("authVersion", "1"); // never import UI_PASSWORD again after a reset
-  store.sessionsClear();
+  // One transaction: the running server never sees the password gone but the sessions still there.
+  store.db.exec("BEGIN IMMEDIATE");
+  try {
+    store.kvDelete("authHash");
+    store.kvDelete("uiPassword");
+    store.kvSet("authUser", newAccountName(cfg));
+    store.kvSet("authVersion", "1"); // never import UI_PASSWORD again after a reset
+    store.sessionsClear();
+    store.db.exec("COMMIT");
+  } catch (err) {
+    store.db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 export class Auth {
@@ -76,7 +84,11 @@ export class Auth {
         this.log("signin", `Web page login moved to the AoN sign-in: user "${this.user}" keeps its password, now stored as an argon2id hash. Remove UI_USER and UI_PASSWORD from the container settings.`);
       }
       store.kvDelete("uiPassword");
-      if (cfg.configDir && cfg.configDir !== ":memory:") rmSync(join(cfg.configDir, LEGACY_LOGIN_FILE), { force: true });
+      try {
+        if (cfg.configDir && cfg.configDir !== ":memory:") rmSync(join(cfg.configDir, LEGACY_LOGIN_FILE), { force: true });
+      } catch (err) {
+        this.log("signin", `could not delete the old ${LEGACY_LOGIN_FILE} (${err.code}); delete it by hand, its password is no longer used`);
+      }
       if (store.kvGet("authUser") == null) store.kvSet("authUser", newAccountName(cfg));
       store.kvSet("authVersion", "1");
     } else if (cfg.uiPassword) {

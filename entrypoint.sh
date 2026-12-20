@@ -6,7 +6,8 @@ set -e
 PUID="${PUID:-99}"
 PGID="${PGID:-100}"
 MAIN=/app/src/index.js
-[ "$#" -gt 0 ] && MAIN=/app/src/cli.js
+# Called as `throttlearr` (even with no arguments) or with arguments: the command line, never a second server.
+if [ "$#" -gt 0 ] || [ "$(basename "$0")" = "throttlearr" ]; then MAIN=/app/src/cli.js; fi
 if [ "$(id -u)" = "0" ]; then
   mkdir -p "$CONFIG_DIR"
   # Recursive chown only when the owner is wrong, so a normal restart stays instant.

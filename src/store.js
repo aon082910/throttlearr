@@ -17,6 +17,8 @@ export class Store {
     this.db = new DatabaseSync(dir === ":memory:" ? ":memory:" : join(dir, "throttlearr.db"));
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      -- 0.16.0: wait up to 5 s for a lock instead of failing, because throttlearr reset-password writes from another process.
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,              -- 'file' (NZB uploaded) or 'url' (client fetches it)

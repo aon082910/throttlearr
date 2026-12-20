@@ -6,7 +6,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, argon2Sync, randomBytes } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execFile } from "node:child_process";
+import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.js";
 import { Store } from "../src/store.js";
@@ -202,4 +204,53 @@ test("the cookie is Secure only when a trusted proxy says the request came over 
   assert.equal((await (await fetch(g.base + "/_/auth/status", { headers: { "x-forwarded-for": "203.0.113.9" } })).json()).local, false);
   const plain = await g.post("/_/auth/signin", { username: "u", password: "p" });
   assert.doesNotMatch(plain.headers.get("set-cookie"), /Secure/);
+});
+
+/** A request with any Host header (fetch cannot set Host), as cloudflared sends it. */
+function raw(base, { method = "GET", path, headers = {}, body }) {
+  const u = new URL(base);
+  return new Promise((ok, no) => {
+    const req = http.request({ host: u.hostname, port: u.port, method, path, headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers } }, (res) => {
+      let text = "";
+      res.on("data", (c) => (text += c));
+      res.on("end", () => ok({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on("error", no);
+    req.end(body ? JSON.stringify(body) : undefined);
+  });
+}
+
+test("through the Cloudflare tunnel (channelhub host name): sign-in and saves work, the claim does not", async (t) => {
+  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  // cloudflared keeps the public Host; its own address (here 127.0.0.1) is not in TRUSTED_PROXIES.
+  const tunnel = { host: "throttle.example.com", origin: "https://throttle.example.com", "sec-fetch-site": "same-origin", "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
+  const signin = await raw(g.base, { method: "POST", path: "/_/auth/signin", headers: tunnel, body: { username: "u", password: "p" } });
+  assert.equal(signin.status, 200);
+  const setCookie = signin.headers["set-cookie"][0];
+  assert.doesNotMatch(setCookie, /Secure/, "the proxy is not trusted, so its X-Forwarded-Proto is not believed");
+  const cookie = setCookie.split(";")[0];
+  assert.equal((await raw(g.base, { path: "/_/state", headers: { ...tunnel, cookie } })).status, 200);
+  assert.equal((await raw(g.base, { method: "POST", path: "/_/settings", headers: { ...tunnel, cookie }, body: { values: { MAX_ACTIVE: "4" } } })).status, 200);
+  assert.equal(JSON.parse((await raw(g.base, { path: "/_/auth/status", headers: tunnel })).text).local, false);
+  // A proxy that rewrites Host (an "HTTP Host Header" override) makes every browser write fail (S-CSRF-5).
+  assert.equal((await raw(g.base, { method: "POST", path: "/_/auth/signin", headers: { ...tunnel, host: "throttlearr:8085" }, body: { username: "u", password: "p" } })).status, 403);
+  // And no first sign-in through the tunnel.
+  const fresh = await boot(t);
+  const claim = await raw(fresh.base, { method: "POST", path: "/_/auth/setup", headers: { ...tunnel, host: new URL(fresh.base).host, origin: fresh.base }, body: { code: fresh.codes()[0], password: GOOD, repeat: GOOD } });
+  assert.equal(claim.status, 403);
+});
+
+test("reset-password waits for a lock held by the running server instead of failing half-way", async (t) => {
+  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const c = cookieOf(await g.post("/_/auth/signin", { username: "u", password: "p" }));
+  const other = new DatabaseSync(join(g.dir, "throttlearr.db"));
+  other.exec("BEGIN IMMEDIATE");
+  const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+  const run = new Promise((ok, no) => execFile(process.execPath, ["--no-warnings", cli, "reset-password"], { env: { ...process.env, CONFIG_DIR: g.dir } }, (err, out) => (err ? no(err) : ok(out))));
+  await new Promise((r) => setTimeout(r, 1000));
+  other.exec("COMMIT");
+  other.close();
+  assert.match(await run, /password cleared/);
+  assert.equal(g.store.kvGet("authHash"), null);
+  assert.equal((await fetch(g.base + "/_/state", { headers: { cookie: c } })).status, 401);
 });
