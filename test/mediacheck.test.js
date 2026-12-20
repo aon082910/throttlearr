@@ -91,10 +91,11 @@ async function boot(env = {}) {
   const downloads = join(dir, "downloads");
   mkdirSync(downloads);
   const cfg = loadConfig({
-    UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p",
+    UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u",
     SONARR_URL: "http://sonarr:8989", SONARR_API_KEY: "sk", DOWNLOAD_PATH: downloads, ...env,
   });
   const store = new Store(dir);
+  store.kvSet("uiPassword", "p"); // a password 0.15 generated, imported as the account's at the first start
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const sonarr = fakeSonarr();
   const engine = new Engine({ cfg, store, upstream, fetchFn: sonarr.fn });

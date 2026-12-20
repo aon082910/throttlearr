@@ -47,8 +47,9 @@ async function startFakeNzbget() {
 
 async function boot({ engineUp, frontUp, env = {} }) {
   const dir = mkdtempSync(join(tmpdir(), "thr-cl-"));
-  const cfg = loadConfig({ UPSTREAM_URL: "http://unused", API_KEY: "front", CONFIG_DIR: dir, TICK_SECONDS: "3600", MAX_ACTIVE: "5", UI_USER: "u", UI_PASSWORD: "p", ...env });
+  const cfg = loadConfig({ UPSTREAM_URL: "http://unused", API_KEY: "front", CONFIG_DIR: dir, TICK_SECONDS: "3600", MAX_ACTIVE: "5", UI_USER: "u", ...env });
   const store = new Store(dir);
+  store.kvSet("uiPassword", "p"); // a password 0.15 generated, imported as the account's at the first start
   const engine = new Engine({ cfg, store, upstream: engineUp });
   const server = createServer({ cfg, store, engine, upstream: frontUp, version: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));

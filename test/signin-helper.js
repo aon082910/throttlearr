@@ -1,5 +1,6 @@
 // Signs a test in to the web page the way the browser does: POST /_/auth/signin, then send the session cookie.
-// The tests set UI_USER=u and UI_PASSWORD=p, which the first start imports as the account (the 0.15 login).
+// The tests seed a password 0.15 generated (kv uiPassword = p) and UI_USER=u, which the first start imports as the
+// account (the 0.15 login). UI_PASSWORD itself is never imported (AoN Sign-In S-ACCT-5).
 const cache = new Map();
 
 /** Headers for a signed-in JSON request to the web page's API (one sign-in per server). */

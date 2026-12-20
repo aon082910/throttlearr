@@ -25,6 +25,7 @@ async function boot(t, env = {}, dir = mkdtempSync(join(tmpdir(), "thr-auth-")))
   const lines = [];
   const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, TICK_SECONDS: "3600", ...env });
   const store = new Store(dir);
+  if (env.GENERATED) store.kvSet("uiPassword", env.GENERATED); // a password 0.15 generated, imported at the first start
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const engine = new Engine({ cfg, store, upstream });
   const server = createServer({ cfg, store, engine, upstream, version: "test", log: (...a) => lines.push(a.join(" ")) });
@@ -108,7 +109,7 @@ test("a request through cloudflared (127.0.0.1 with forwarding headers) is not l
 });
 
 test("ten wrong passwords block that address and user for 15 minutes, even the right password", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p" });
   for (let i = 0; i < 10; i++) assert.equal((await g.post("/_/auth/signin", { username: "u", password: "wrong" })).status, 401);
   assert.equal((await g.post("/_/auth/signin", { username: "u", password: "p" })).status, 429);
   assert.ok(g.lines.some((l) => /sign-in failed for "u" from 127\.0\.0\.1/.test(l)), "S-LOG-1");
@@ -116,7 +117,7 @@ test("ten wrong passwords block that address and user for 15 minutes, even the r
 });
 
 test("sign-in from another site is refused (S-CSRF-4); same-origin forms and JSON pass", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p" });
   const host = new URL(g.base).host;
   assert.equal((await g.post("/_/auth/signin", { username: "u", password: "p" }, { "sec-fetch-site": "cross-site", origin: "https://evil.example" })).status, 403);
   assert.equal((await g.post("/_/auth/signin", { username: "u", password: "p" }, { "sec-fetch-site": "same-site", origin: "https://other.aonserver.com" })).status, 403);
@@ -135,9 +136,21 @@ test("the apps' API keeps its own key and needs no sign-in; the web page's API n
   assert.equal((await g.post("/_/switch", { name: "paused", value: true })).status, 401);
 });
 
-test("UI_USER and UI_PASSWORD are imported once; later changes and a new AUTH_USERNAME do not change the login", async (t) => {
+test("UI_PASSWORD is never made into a password: the account is claimed with the setup code (S-ACCT-5)", async (t) => {
+  const g = await boot(t, { UI_USER: "joe", UI_PASSWORD: "old-password" });
+  assert.equal(g.server.auth.claimed(), false);
+  assert.equal(g.server.auth.user, "aon0829", "an unclaimed account follows AUTH_USERNAME");
+  assert.equal(g.codes().length, 1);
+  assert.equal((await g.post("/_/auth/signin", { username: "joe", password: "old-password" })).status, 401);
+  assert.ok(g.lines.some((l) => /UI_PASSWORD is no longer read: claim the account with the setup code/.test(l)));
+  assert.ok(!g.lines.some((l) => l.includes("old-password")), "the value is never logged");
+  const r = await g.post("/_/auth/setup", { code: g.codes()[0], password: "old-password", repeat: "old-password" });
+  assert.equal(r.status, 400, "the UI_PASSWORD value is refused as the new password");
+});
+
+test("a generated 0.15 password is imported once; UI_PASSWORD edits and a new AUTH_USERNAME do not change the login", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "thr-auth-"));
-  const g = await boot(t, { UI_USER: "joe", UI_PASSWORD: "old-password" }, dir);
+  const g = await boot(t, { UI_USER: "joe", GENERATED: "old-password" }, dir);
   assert.equal(g.codes().length, 0, "an install that keeps its login logs no setup code");
   assert.equal((await g.post("/_/auth/signin", { username: "joe", password: "old-password" })).status, 200);
   await g.close();
@@ -149,7 +162,8 @@ test("UI_USER and UI_PASSWORD are imported once; later changes and a new AUTH_US
   assert.ok(g2.lines.some((l) => /UI_PASSWORD is no longer read/.test(l)));
   assert.equal(g2.codes().length, 0, "a changed password is kept");
   await g2.close();
-  // S-ACCT-5: while UI_PASSWORD is set and still opens the account, every start clears that password.
+  // S-ACCT-5: while UI_PASSWORD is set and still opens the account (0.16.0 to 0.17.0 imported it), every start
+  // clears that password.
   const g3 = await boot({ after() {} }, { UI_USER: "joe", UI_PASSWORD: "old-password" }, dir);
   t.after(() => g3.close());
   assert.ok(g3.lines.some((l) => /still the UI_PASSWORD value, so it is cleared/.test(l)));
@@ -176,7 +190,7 @@ test("older or weaker hashes are checked and replaced by current argon2id at sig
 });
 
 test("a password change ends other sessions but keeps this one; sign-out ends the session", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p" });
   const a = cookieOf(await g.post("/_/auth/signin", { username: "u", password: "p" }));
   const b = cookieOf(await g.post("/_/auth/signin", { username: "u", password: "p" }));
   assert.notEqual(a, b, "a new token at every sign-in");
@@ -192,7 +206,7 @@ test("a password change ends other sessions but keeps this one; sign-out ends th
 });
 
 test("reset-password (another process) clears the password, ends sessions, and the next health check logs a code", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p", AUTH_USERNAME: "aon0829" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p", AUTH_USERNAME: "aon0829" });
   const c = cookieOf(await g.post("/_/auth/signin", { username: "u", password: "p" }));
   const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
   const out = execFileSync(process.execPath, ["--no-warnings", cli, "reset-password"], { env: { ...process.env, CONFIG_DIR: g.dir, AUTH_USERNAME: "aon0829" }, encoding: "utf8" });
@@ -208,7 +222,7 @@ test("reset-password (another process) clears the password, ends sessions, and t
 });
 
 test("the cookie is Secure only when a trusted proxy says the request came over HTTPS (S-SESS-2)", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p", TRUSTED_PROXIES: "127.0.0.1" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p", TRUSTED_PROXIES: "127.0.0.1" });
   const https = await g.post("/_/auth/signin", { username: "u", password: "p" }, { "x-forwarded-proto": "https", "x-forwarded-for": "192.168.1.50" });
   assert.match(https.headers.get("set-cookie"), /; Secure$/);
   // A trusted proxy with an outside client: not local, so it cannot claim; its address is what the limiter counts.
@@ -232,7 +246,7 @@ function raw(base, { method = "GET", path, headers = {}, body }) {
 }
 
 test("through the Cloudflare tunnel (channelhub host name): sign-in and saves work, the claim does not", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p" });
   // cloudflared keeps the public Host; its own address (here 127.0.0.1) is not in TRUSTED_PROXIES.
   const tunnel = { host: "throttle.example.com", origin: "https://throttle.example.com", "sec-fetch-site": "same-origin", "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" };
   const signin = await raw(g.base, { method: "POST", path: "/_/auth/signin", headers: tunnel, body: { username: "u", password: "p" } });
@@ -252,7 +266,7 @@ test("through the Cloudflare tunnel (channelhub host name): sign-in and saves wo
 });
 
 test("reset-password waits for a lock held by the running server instead of failing half-way", async (t) => {
-  const g = await boot(t, { UI_USER: "u", UI_PASSWORD: "p" });
+  const g = await boot(t, { UI_USER: "u", GENERATED: "p" });
   const c = cookieOf(await g.post("/_/auth/signin", { username: "u", password: "p" }));
   const other = new DatabaseSync(join(g.dir, "throttlearr.db"));
   other.exec("BEGIN IMMEDIATE");

@@ -15,6 +15,7 @@ import { uiHeaders } from "./signin-helper.js";
 async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")) } = {}) {
   const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "3", TICK_SECONDS: "3600", ...env });
   const store = new Store(dir);
+  if (env.GENERATED) store.kvSet("uiPassword", env.GENERATED); // a password 0.15 generated
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const engine = new Engine({ cfg, store, upstream });
   const server = createServer({ cfg, store, engine, upstream, version: "test" });
@@ -228,7 +229,7 @@ test("old held jobs expire and show as Failed so the app can search again", asyn
 
 test("the web API refuses cross-site posts and /health stays up when SABnzbd is down", async (t) => {
   const fake = await startFakeSab();
-  const g = await boot(fake, { env: { UI_USER: "u", UI_PASSWORD: "p" } });
+  const g = await boot(fake, { env: { UI_USER: "u", GENERATED: "p" } });
   t.after(async () => { await g.close(); await fake.close(); });
   const auth = { cookie: (await uiHeaders(g.base)).cookie };
   // A form posted from another site: refused (S-CSRF-4), even with the session cookie.
@@ -545,7 +546,7 @@ test("a release already in SABnzbd's queue is not sent again: the app gets that 
 
 test("held jobs show their place in line, in the web state and as a label the apps see", async (t) => {
   const fake = await startFakeSab();
-  const g = await boot(fake, { env: { MAX_ACTIVE: "1", UI_USER: "u", UI_PASSWORD: "p" } });
+  const g = await boot(fake, { env: { MAX_ACTIVE: "1", UI_USER: "u", GENERATED: "p" } });
   t.after(async () => { await g.close(); await fake.close(); });
   await grab(g.base, "Running");
   const low = (await grab(g.base, "Low", { priority: -1 })).nzo_ids[0];

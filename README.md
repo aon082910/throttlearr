@@ -102,12 +102,14 @@ database keeps its owner.
 **Behind a tunnel or proxy.** Keep the public host name: cloudflared does this by default (do not set an "HTTP Host
 Header" override). Otherwise every sign-in and save fails with 403.
 
-**Upgrading from 0.15 or older.** The old login keeps working: on the first start of 0.16 the password you used
-(`UI_PASSWORD`, or the generated one in `web-login.txt`) is stored as an argon2id hash for the same user (`UI_USER`, or
-`admin`). The plain-text copies are deleted, and `UI_USER` / `UI_PASSWORD` are not read again: remove them from the
-container settings. While `UI_PASSWORD` is still set, every start checks it: if it still opens the account, that
-password is cleared and the log shows a setup code (anyone who can read the container settings could sign in with it).
-A password you changed on the web page is kept. The first sign-in refuses the `UI_PASSWORD` value as the new password. Browser Basic auth is gone, so scripts that called `/_/...` with Basic auth must sign in first
+**Upgrading from 0.15 or older.** A password Throttlearr generated (the one in `web-login.txt`) keeps working: on the
+first start it is stored as an argon2id hash for the same user (`UI_USER`, or `admin`) and the plain-text copies are
+deleted. A password you set with `UI_PASSWORD` is not carried over, because it sits in plain text in the container
+settings: the log shows a setup code instead, and you choose a new password from your local network (the account is
+then named `AUTH_USERNAME`, `aon0829`). Remove `UI_USER` and `UI_PASSWORD` from the container settings. While
+`UI_PASSWORD` is still set, every start checks it: if it still opens the account (0.16.0 to 0.17.0 carried it over),
+that password is cleared and the log shows a setup code. A password you changed on the web page is kept. The first
+sign-in refuses the `UI_PASSWORD` value as the new password. Browser Basic auth is gone, so scripts that called `/_/...` with Basic auth must sign in first
 (`POST /_/auth/signin` with JSON `{"username","password"}`, then send the cookie). To move to `aon0829`, run
 `reset-password` and claim with the setup code. Going back to 0.15 after that start: 0.15 cannot read the new hash and
 makes a new generated password in `web-login.txt` (the old one is gone); copy `throttlearr.db`, `throttlearr.db-wal`

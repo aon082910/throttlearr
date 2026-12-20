@@ -32,6 +32,8 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-20</Date>
   <Changes>
+### Next release
+- Upgrading from 0.15 or older: a password set with UI_PASSWORD is no longer carried over (it sits in plain text in the container settings). The log shows a setup code instead; choose a new password from your local network. A password Throttlearr generated (web-login.txt) still carries over.
 ### 2026-12-20 (0.17.0)
 - Sign-in module updated to AoN Sign-In 2.0.1. Answers send Referrer-Policy: same-origin, so saves also work from a plain http:// LAN address.
 - If UI_PASSWORD is still set in the container settings and still is the web page password, that password is cleared at start and the log shows a setup code: claim the account from your local network and remove UI_PASSWORD. A password you changed is kept.

@@ -49,8 +49,9 @@ async function startFakeQbit({ user = "rdt", password = "rdt-pass" } = {}) {
 async function boot(env = {}) {
   const sab = await startFakeSab();
   const dir = mkdtempSync(join(tmpdir(), "thr-qb-"));
-  const cfg = loadConfig({ UPSTREAM_URL: sab.url, UPSTREAM_API_KEY: sab.apiKey, API_KEY: "front", CONFIG_DIR: dir, TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p", ...env });
+  const cfg = loadConfig({ UPSTREAM_URL: sab.url, UPSTREAM_API_KEY: sab.apiKey, API_KEY: "front", CONFIG_DIR: dir, TICK_SECONDS: "3600", UI_USER: "u", ...env });
   const store = new Store(dir);
+  store.kvSet("uiPassword", "p"); // a password 0.15 generated, imported as the account's at the first start
   const engine = new Engine({ cfg, store, upstream: new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 }) });
   const server = createServer({ cfg, store, engine, upstream: engine.upstream, version: "test" });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));

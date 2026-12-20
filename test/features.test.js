@@ -15,8 +15,9 @@ import { startFakeSab, makeNzb } from "./fakeSab.js";
 import { uiHeaders } from "./signin-helper.js";
 
 async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")), notify } = {}) {
-  const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "3", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p", ...env });
+  const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "3", TICK_SECONDS: "3600", UI_USER: "u", ...env });
   const store = new Store(dir);
+  store.kvSet("uiPassword", "p"); // a password 0.15 generated, imported as the account's at the first start
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const engine = new Engine({ cfg, store, upstream, notify });
   const server = createServer({ cfg, store, engine, upstream, version: "test" });
@@ -128,9 +129,7 @@ test("limits changed on the web page apply at once, survive a restart, refuse ba
   assert.equal(refused.status, 403);
 
   await g.close();
-  // Restart without UI_PASSWORD: with it still set to the imported password, the start would clear that password
-  // (AoN Sign-In S-ACCT-5, test/signin.test.js).
-  g = await boot(fake, { dir, env: { UI_PASSWORD: "" } });
+  g = await boot(fake, { dir });
   assert.equal(g.cfg.maxActive, 7, "kept across a restart");
   // One setting sent on its own keeps the others (found live: it used to drop COUNT_MODE).
   const one = await uiPost(g.base, "/_/settings", { values: { COUNT_MODE: "own" } });
