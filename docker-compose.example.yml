@@ -13,6 +13,8 @@ services:
       PGID: "100"
       UPSTREAM_URL: "http://sabnzbd:8080"     # your real SABnzbd
       UPSTREAM_API_KEY: "put-sabnzbd-api-key-here"
+      # AUTH_USERNAME: "aon0829"              # web page user; first sign-in needs the setup code in `docker logs`
+      # TRUSTED_PROXIES: ""                    # IPs/CIDRs of reverse proxies whose X-Forwarded-* headers are believed
       # UPSTREAM_TYPE: "nzbget"                # NZBGet instead of SABnzbd (then UPSTREAM_USER / UPSTREAM_PASSWORD)
       # FAILOVER_URL: "http://sabnzbd2:8080"   # second client when the first is down
       # FAILOVER_TYPE: "sabnzbd"

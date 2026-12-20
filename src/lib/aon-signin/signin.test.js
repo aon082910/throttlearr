@@ -1,5 +1,6 @@
 // Vendored from aon082910/aon-signin node/signin.test.js, AoN Sign-In Spec 1.0.1 (tag v1.0.1, commit 92eb229).
 // Do not edit here: fix it in aon-signin and copy it in again together with testdata/cases.json.
+// Throttlearr change: the weak-hash test builds its argon2id hash with node:crypto instead of @node-rs/argon2.
 
 // Tests for the Node module: the shared conformance cases plus unit tests that mirror
 // go/signin/signin_test.go. Run: node --test (in this folder), or in an app:
@@ -10,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import argon2 from '@node-rs/argon2';
+import { argon2Sync, randomBytes } from 'node:crypto';
 import {
   hashPassword,
   verify,
@@ -196,7 +197,10 @@ test('hash: weak argon2id params need rehash, $2y$ works, broken hashes fail', a
   const tampered = strong.replace('m=19456,t=2', 'm=19456,t=1');
   // Different t gives a different key, so this must fail, not need a rehash.
   assert.deepEqual(await verify(pw, tampered), { ok: false, needsRehash: false });
-  const weak = await argon2.hash(pw, { algorithm: 2, memoryCost: 8192, timeCost: 2, parallelism: 1 });
+  const salt = randomBytes(16);
+  const key = argon2Sync('argon2id', { message: pw, nonce: salt, memory: 8192, passes: 2, parallelism: 1, tagLength: 32 });
+  const b = (x) => x.toString('base64').replace(/=+$/, '');
+  const weak = `$argon2id$v=19$m=8192,t=2,p=1$${b(salt)}$${b(key)}`;
   assert.match(weak, /m=8192/);
   assert.deepEqual(await verify(pw, weak), { ok: true, needsRehash: true }, 'weak argon2id params (S-PASS-3)');
   const bc = cases.hash_verify.find((c) => c.hash.startsWith('$2b$') && c.ok).hash;

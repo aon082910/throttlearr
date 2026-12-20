@@ -1,16 +1,18 @@
 // Vendored from aon082910/aon-signin node/hash.js, AoN Sign-In Spec 1.0.1 (tag v1.0.1, commit 92eb229).
 // Do not edit here: fix it in aon-signin and copy it in again together with testdata/cases.json.
+// Throttlearr change (see README.md here): argon2id comes from node:crypto (Node 24.7+) instead of @node-rs/argon2,
+// and bcrypt from the vendored ./bcrypt.js instead of the bcryptjs package, so the app keeps zero npm dependencies.
 
 // Password hashing for the AoN Sign-In Spec (SPEC.md in the repo root).
 // Port of go/signin/hash.go. Rule IDs such as S-PASS-1 point at the spec.
 
-import { randomBytes, scrypt, pbkdf2, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt, pbkdf2, argon2, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import argon2 from '@node-rs/argon2';
-import bcrypt from 'bcryptjs';
+import bcrypt from './bcrypt.js';
 
 const scryptAsync = promisify(scrypt);
 const pbkdf2Async = promisify(pbkdf2);
+const argon2Async = promisify(argon2);
 
 // Argon2id settings for new hashes (S-PASS-1): OWASP minimum, fits a Raspberry Pi.
 export const ARGON_MEMORY = 19456; // KiB
@@ -18,8 +20,6 @@ export const ARGON_TIME = 2;
 export const ARGON_THREADS = 1;
 const ARGON_SALT_LEN = 16;
 const ARGON_KEY_LEN = 32;
-const ALGORITHM_ARGON2ID = 2; // @node-rs/argon2 Algorithm.Argon2id (const enum, not exported at runtime)
-const VERSION_0X13 = 1; // @node-rs/argon2 Version.V0x13, the "v=19" in the PHC string
 
 // Password limits (S-PASS-4).
 export const MIN_PASSWORD_LEN = 12; // characters (code points)
@@ -64,16 +64,9 @@ function decodeB64(s) {
  * @param {number} p
  * @param {number} keyLen
  */
-function argonKey(pw, salt, m, t, p, keyLen) {
-  return argon2.hashRaw(pw, {
-    algorithm: ALGORITHM_ARGON2ID,
-    version: VERSION_0X13,
-    memoryCost: m,
-    timeCost: t,
-    parallelism: p,
-    outputLen: keyLen,
-    salt,
-  });
+async function argonKey(pw, salt, m, t, p, keyLen) {
+  // node:crypto argon2 always uses version 0x13, the "v=19" in the PHC string (verifyArgon refuses any other).
+  return /** @type {Buffer} */ (await argon2Async('argon2id', { message: pw, nonce: salt, memory: m, passes: t, parallelism: p, tagLength: keyLen }));
 }
 
 /**

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in - Throttlearr</title>
+<style>
+  :root { color-scheme: dark light; --bg:#14171c; --card:#1d2229; --fg:#e6e9ee; --mut:#8b95a5; --bad:#f0616d; --acc:#5b9dff; --line:#2b323c; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f4f6f9; --card:#fff; --fg:#1b2330; --mut:#677184; --line:#dde2ea; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:380px; margin:10vh auto 0; padding:0 16px; }
+  h1 { margin:0 0 14px; font-size:22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  form { display:flex; flex-direction:column; gap:10px; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:13px; color:var(--mut); }
+  input { background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:6px; padding:8px; font:inherit; cursor:pointer; }
+  p { margin:0 0 12px; color:var(--mut); font-size:14px; }
+  .err { color:var(--bad); min-height:1.2em; font-size:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Throttlearr</h1>
+  <div class="card">
+    <form id="signin" hidden>
+      <label>User name <input name="username" autocomplete="username" required autofocus></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in</button>
+    </form>
+    <form id="setup" hidden>
+      <p>First sign-in. The setup code is in the container log (Unraid: Docker, Throttlearr, Logs). Choose a password of at least 12 characters.</p>
+      <label>Setup code <input name="code" autocomplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" required></label>
+      <label>New password <input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+      <label>New password again <input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label>
+      <button>Set password and sign in</button>
+    </form>
+    <p id="remote" hidden>No password is set yet. The first sign-in works only from your local network: open Throttlearr there, by its LAN address.</p>
+    <div class="err" id="err"></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+async function send(path, form) {
+  $("err").textContent = "";
+  const body = Object.fromEntries(new FormData(form));
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) return location.replace("/");
+  $("err").textContent = j.error || `Error ${r.status}`;
+}
+for (const [id, path] of [["signin", "/_/auth/signin"], ["setup", "/_/auth/setup"]]) {
+  $(id).addEventListener("submit", (e) => { e.preventDefault(); send(path, e.target).catch((x) => { $("err").textContent = x.message; }); });
+}
+fetch("/_/auth/status").then((r) => r.json()).then((s) => {
+  if (s.signedIn) return location.replace("/");
+  if (s.claimed) $("signin").hidden = false;
+  else if (s.local) $("setup").hidden = false;
+  else $("remote").hidden = false;
+}).catch((x) => { $("err").textContent = x.message; });
+</script>
+</body>
+</html>

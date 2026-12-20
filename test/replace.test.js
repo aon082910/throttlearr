@@ -12,6 +12,7 @@ import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { searchFor, pickRelease } from "../src/apps.js";
 import { startFakeSab, makeNzb } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 /** Pretend *arr apps. grabs: downloadId -> {app, records}; releases: query -> list; posts records POST /release. */
 function fakeApps() {
@@ -155,7 +156,7 @@ test("app keys are never in the settings export or the state", async (t) => {
   const fake = await startFakeSab();
   const g = await boot(fake, { LIDARR_URL: "http://lidarr:8686", LIDARR_API_KEY: "lidarr-secret", WHISPARR_URL: "http://whisparr:6969", WHISPARR_API_KEY: "whisparr-secret" });
   t.after(async () => { await g.close(); await fake.close(); });
-  const ui = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const ui = await uiHeaders(g.base);
   const text = (await (await fetch(g.base + "/_/settings/export", { headers: ui })).text()) + (await (await fetch(g.base + "/_/state", { headers: ui })).text());
   for (const k of ["rk", "sk", "lidarr-secret", "whisparr-secret"]) assert.ok(!text.includes(`"${k}"`) && !text.includes(k + '"'), k);
 });
