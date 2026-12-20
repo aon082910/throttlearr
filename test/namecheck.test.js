@@ -11,6 +11,7 @@ import { Upstream } from "../src/upstream.js";
 import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { startFakeSab, makeNzb } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 const load = (f) => readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 const judge = (r) => nameVerdict(r.release, { title: r.target_title, year: r.target_year });
@@ -108,7 +109,7 @@ test("warn mode marks a mismatched held grab and still releases it", async (t) =
   assert.ok(radarr.calls[0].url.startsWith("http://radarr:7878/api/v3/history?downloadId="));
   assert.match(g.store.get(bad).name_check, /^warn: Name says "Primer", the app grabbed it for 50 First Dates \(2004\)/);
   assert.equal(g.store.get(good).name_check, "ok");
-  const state = await (await fetch(g.base + "/_/state", { headers: { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` } })).json();
+  const state = await (await fetch(g.base + "/_/state", { headers: await uiHeaders(g.base) })).json();
   assert.match(state.held.find((j) => j.id === bad).nameCheck, /Primer/);
   assert.equal(g.engine.counters.nameMismatch, 1);
   await g.engine.tick();
@@ -168,7 +169,7 @@ test("a Radarr that is down never blocks releases, and the Radarr key is not edi
   g.engine.setFlag("paused", false);
   await g.engine.tick();
   assert.equal(g.store.get(id).state, "released");
-  const ui = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}`, "x-requested-with": "throttlearr", "content-type": "application/json" };
+  const ui = await uiHeaders(g.base);
   const text = await (await fetch(g.base + "/_/settings/export", { headers: ui })).text();
   assert.ok(!text.includes("radarr-secret") && !text.includes("radarr:7878"), "no Radarr key or URL in the export");
   assert.equal(JSON.parse(text).values.NAME_CHECK, "warn");

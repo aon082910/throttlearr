@@ -6,3 +6,5 @@ unraid
 *.md
 !README.md
 .env
+src/lib/aon-signin/testdata
+src/lib/aon-signin/signin.test.js

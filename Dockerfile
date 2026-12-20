@@ -1,6 +1,6 @@
 # Throttlearr: no build step and no npm dependencies, so one small stage is enough.
-# node:22-alpine ships Node 22 with node:sqlite built in (>= 22.13), which is why there is nothing to compile.
-FROM node:22-alpine
+# node:24-alpine ships node:sqlite and argon2 (node:crypto, Node 24.7+) built in, which is why there is nothing to compile.
+FROM node:24-alpine
 
 # tzdata makes the TZ variable work (the SCHEDULE uses local time). su-exec drops root to the PUID/PGID Unraid expects (99:100 = nobody:users) after fixing /config ownership. ffmpeg brings ffprobe for MEDIA_CHECK.
 RUN apk add --no-cache su-exec tzdata ffmpeg
@@ -19,7 +19,8 @@ COPY package.json ./
 COPY src ./src
 COPY web ./web
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh && mkdir -p /config
+# `docker exec <container> throttlearr reset-password` runs through the entrypoint, which drops root to PUID:PGID.
+RUN chmod +x /entrypoint.sh && ln -s /entrypoint.sh /usr/local/bin/throttlearr && mkdir -p /config
 
 ENV NODE_ENV=production \
     NODE_OPTIONS=--no-warnings \

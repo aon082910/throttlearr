@@ -1,7 +1,7 @@
 // HTTP server: the SABnzbd-style /api for the apps, a small JSON API + page for people, /health and /metrics.
 import http from "node:http";
 import { readFileSync } from "node:fs";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createSabHandler } from "./sab.js";
 import { createQbitHandler, QbitUpstream } from "./qbit.js";
@@ -12,14 +12,10 @@ import { Backlog } from "./backlog.js";
 import { IndexerReport } from "./report.js";
 import { weeklySummary } from "./summary.js";
 import { appsFromConfig } from "./apps.js";
+import { Auth } from "./auth.js";
 
 const page = readFileSync(fileURLToPath(new URL("../web/index.html", import.meta.url)));
-
-const safeEq = (a, b) => {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && timingSafeEqual(x, y);
-};
+const signInPage = readFileSync(fileURLToPath(new URL("../web/signin.html", import.meta.url)));
 
 async function readBody(req, limit) {
   const chunks = [];
@@ -57,17 +53,8 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     apiKey = randomBytes(16).toString("hex");
     store.kvSet("apiKey", apiKey);
   }
-  // The web page shows the API key, so it is never open: with no UI_PASSWORD a random one is made once and kept in the database.
-  const uiUser = cfg.uiUser || "admin";
-  // A password set in UI_PASSWORD replaces the generated one for good: the old one is deleted, so clearing
-  // UI_PASSWORD later makes a new password instead of bringing back one that may have been seen.
-  if (cfg.uiPassword) store.kvDelete("uiPassword");
-  let uiPassword = cfg.uiPassword || store.kvGet("uiPassword");
-  const uiGenerated = !cfg.uiPassword;
-  if (!uiPassword) {
-    uiPassword = randomBytes(12).toString("hex");
-    store.kvSet("uiPassword", uiPassword);
-  }
+  // The web page shows the API key, so it is never open: it needs a signed-in session (AoN sign-in, see auth.js).
+  const auth = new Auth({ cfg, store, log });
   const sab = createSabHandler({ engine, store, upstream, cfg, getApiKey: () => apiKey });
   // engine.fetchFn is used so tests can stand in for the torrent client the same way they do for the apps.
   const qbUp = cfg.torrentUrl ? new QbitUpstream({ url: cfg.torrentUrl, user: cfg.torrentUser, password: cfg.torrentPassword, fetchFn: (...a) => engine.fetchFn(...a) }) : null;
@@ -98,10 +85,13 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   };
   const sendJson = (res, obj, status = 200) => send(res, status, "application/json", JSON.stringify(obj));
 
-  const uiAllowed = (req) => {
-    const m = /^Basic (.+)$/.exec(req.headers.authorization ?? "");
-    const [u, ...p] = m ? Buffer.from(m[1], "base64").toString().split(":") : [""];
-    return safeEq(u, uiUser) && safeEq(p.join(":"), uiPassword);
+  const readJson = async (req) => {
+    try {
+      return JSON.parse((await readBody(req, 10_000)).toString() || "{}");
+    } catch (err) {
+      if (err.code === 413) throw err;
+      return {};
+    }
   };
 
   const state = () => {
@@ -177,6 +167,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
       const path = url.pathname;
 
       if (path === "/health") {
+        // While the account has no password, each health check (Docker: every 30 s) makes sure a setup code is in the
+        // log, so one shows up soon after `throttlearr reset-password` (S-SETUP-7).
+        auth.ensure();
         // Healthy means "the gate itself works". An upstream outage shows in the body but does not fail the check,
         // or Docker would restart the gate and lose nothing but time while the client is the thing that is down.
         return sendJson(res, { status: "ok", upstream: engine.last.ok, held: store.heldCount(), ...(torrentGate ? { torrentsHeld: store.heldTorrents().length } : {}), version });
@@ -215,10 +208,56 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         return send(res, r.status, r.type, r.body);
       }
 
-      // Everything below is for people, behind optional Basic auth.
-      if (!uiAllowed(req)) {
-        res.writeHead(401, { "www-authenticate": 'Basic realm="Throttlearr"' });
-        return res.end("Login required");
+      // Everything below is for people: the sign-in page, and the web page behind a signed-in session.
+      await auth.ready;
+      // Cookie-authenticated writes must come from this site (S-CSRF-4, 1, 2), sign-in included.
+      if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && !auth.checkWrite(req)) return sendJson(res, { error: "forbidden" }, 403);
+      if (path === "/signin" && req.method === "GET") {
+        auth.ensure();
+        if (auth.session(req)) {
+          res.writeHead(303, { location: "/" });
+          return res.end();
+        }
+        return send(res, 200, "text/html; charset=utf-8", signInPage);
+      }
+      if (path === "/_/auth/status" && req.method === "GET") {
+        auth.ensure();
+        // No user name: answers never say which names exist (S-RATE-3). Never the setup code (S-SETUP-3).
+        return sendJson(res, { claimed: auth.claimed(), local: auth.client(req).local, signedIn: Boolean(auth.session(req)) });
+      }
+      if (req.method === "POST" && (path === "/_/auth/signin" || path === "/_/auth/setup")) {
+        const body = await readJson(req);
+        try {
+          const cookie = path === "/_/auth/signin" ? await auth.signIn(req, body.username, body.password) : await auth.claim(req, body.code, body.password, body.repeat);
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "set-cookie": cookie });
+          return res.end(JSON.stringify({ ok: true }));
+        } catch (err) {
+          if (!err.status) throw err;
+          return sendJson(res, { ok: false, error: err.message }, err.status);
+        }
+      }
+      const session = auth.session(req);
+      if (!session) {
+        if (path === "/" && req.method === "GET") {
+          res.writeHead(303, { location: "/signin", "cache-control": "no-store" });
+          return res.end();
+        }
+        return sendJson(res, { error: "sign in first" }, 401);
+      }
+      if (req.method === "POST" && path === "/_/auth/signout") {
+        auth.signOut(req);
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "set-cookie": auth.clearCookie(req) });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      if (req.method === "POST" && path === "/_/auth/password") {
+        const body = await readJson(req);
+        try {
+          await auth.changePassword(req, session, body.current, body.password, body.repeat);
+          return sendJson(res, { ok: true });
+        } catch (err) {
+          if (!err.status) throw err;
+          return sendJson(res, { ok: false, error: err.message }, err.status);
+        }
       }
       if (path === "/" && req.method === "GET") return send(res, 200, "text/html; charset=utf-8", page);
       if (path === "/_/state") return sendJson(res, state());
@@ -233,8 +272,7 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
         return res.end(body);
       }
       if (req.method === "POST" && path.startsWith("/_/")) {
-        // CSRF guard: the page sends this header; a cross-site form post cannot.
-        if (req.headers["x-requested-with"] !== "throttlearr") return sendJson(res, { error: "forbidden" }, 403);
+        // Cross-site writes were refused above (checkWrite).
         const body = JSON.parse((await readBody(req, 10_000)).toString() || "{}");
         const m = /^\/_\/jobs\/([^/]+)\/(release|boost|remove)$/.exec(path);
         if (m) {
@@ -294,6 +332,6 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
     clearInterval(autoTimer);
     clearTimeout(reportFirst);
   });
-  server.ui = { user: uiUser, password: uiGenerated ? uiPassword : null };
+  server.auth = auth;
   return server;
 }

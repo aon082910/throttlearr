@@ -17,6 +17,8 @@ export class Store {
     this.db = new DatabaseSync(dir === ":memory:" ? ":memory:" : join(dir, "throttlearr.db"));
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      -- 0.16.0: wait up to 5 s for a lock instead of failing, because throttlearr reset-password writes from another process.
+      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,              -- 'file' (NZB uploaded) or 'url' (client fetches it)
@@ -34,6 +36,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS adds (ts INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS events (ts INTEGER NOT NULL, job_id TEXT, kind TEXT NOT NULL, msg TEXT);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+      -- 0.16.0: web page sessions (AoN sign-in). hash = SHA-256 hex of the cookie token, never the token itself.
+      CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
     `);
     // 0.1.8: in_client = 1 while a job that went through Throttlearr is still in the client's queue (COUNT_MODE=own).
     if (!this.db.prepare("PRAGMA table_info(jobs)").all().some((c) => c.name === "in_client")) {
@@ -149,6 +153,22 @@ export class Store {
   }
   kvDelete(k) {
     this.db.prepare("DELETE FROM kv WHERE k = ?").run(k);
+  }
+  sessionAdd(hash, user, created, expires) {
+    this.db.prepare("INSERT INTO sessions(hash, user, created, expires) VALUES(?, ?, ?, ?)").run(hash, user, created, expires);
+  }
+  sessionGet(hash) {
+    return this.db.prepare("SELECT user, created, expires FROM sessions WHERE hash = ?").get(hash) ?? null;
+  }
+  sessionDelete(hash) {
+    this.db.prepare("DELETE FROM sessions WHERE hash = ?").run(hash);
+  }
+  /** Ends every session, or every one but `keep` (the session that changed the password). */
+  sessionsClear(keep = null) {
+    this.db.prepare("DELETE FROM sessions WHERE hash IS NOT ?").run(keep);
+  }
+  sessionsPrune(now) {
+    this.db.prepare("DELETE FROM sessions WHERE expires <= ?").run(now);
   }
   kvSet(k, v) {
     this.db.prepare("INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").run(k, String(v));

@@ -11,6 +11,7 @@ import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { judgeMedia, localPath, findVideos, trackLanguage, HOLD_MS } from "../src/mediacheck.js";
 import { startFakeSab, makeNzb } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 const tv = (over = {}) => ({ original: "English", tv: true, pack: false, minutes: 22, ...over });
 const file = (audio, minutes = 22) => ({ name: "e.mkv", seconds: minutes * 60, audio });
@@ -232,7 +233,7 @@ test("a refusal goes to the webhook alerts", async () => {
 
 test("the setting changes on the web page, and only to off, warn or reject", async () => {
   const t = await boot({ MEDIA_CHECK: "reject" });
-  const headers = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}`, "x-requested-with": "throttlearr", "content-type": "application/json" };
+  const headers = await uiHeaders(`http://127.0.0.1:${t.server.address().port}`);
   const save = async (value) => (await fetch(`http://127.0.0.1:${t.server.address().port}/_/settings`, { method: "POST", headers, body: JSON.stringify({ values: { MEDIA_CHECK: value } }) })).status;
   assert.equal(await save("maybe"), 400);
   assert.equal(await save("off"), 200);

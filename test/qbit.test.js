@@ -11,6 +11,7 @@ import { Upstream } from "../src/upstream.js";
 import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { startFakeSab } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 /** A pretend torrent client with the qBittorrent API and a cookie login (as rdt-client does it). */
 async function startFakeQbit({ user = "rdt", password = "rdt-pass" } = {}) {
@@ -105,7 +106,7 @@ test("a torrent client that is down answers 502; its login is never exported", a
   t.after(() => g.close());
   const r = await fetch(`${g.base}/api/v2/torrents/info`, { headers: { authorization: "Bearer front" } });
   assert.equal(r.status, 502);
-  const ui = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const ui = await uiHeaders(g.base);
   const text = (await (await fetch(`${g.base}/_/settings/export`, { headers: ui })).text()) + (await (await fetch(`${g.base}/_/state`, { headers: ui })).text());
   assert.ok(!text.includes("rdt-secret"));
   assert.throws(() => loadConfig({ TORRENT_UPSTREAM_URL: "rdtclient:6500" }), /TORRENT_UPSTREAM_URL/);
@@ -276,7 +277,7 @@ test("torrents: with NAME_CHECK=reject each is held for its check; a mismatch is
   assert.match(gone.reason, /Name check: .*50 First Dates.*radarr blocklisted it/);
   assert.equal(g.store.heldTorrents().length, 0);
   // The web page lists it under the torrents refused by the checks.
-  const st = await (await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` } })).json();
+  const st = await (await fetch(`${g.base}/_/state`, { headers: await uiHeaders(g.base) })).json();
   assert.equal(st.torrents.held.length, 0);
   assert.deepEqual(st.torrents.refused.map((x) => x.name), ["Primer.2004.1080p"]);
 });

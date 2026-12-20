@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # 24.7 is the floor: argon2 in node:crypto (web page sign-in) arrived in Node 24.7.0.
+          node-version: 24
       # No `npm ci`: the project has no dependencies, which is the point.
       - run: npm test

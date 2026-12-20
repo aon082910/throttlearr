@@ -7,7 +7,6 @@ import { makeClient, FailoverUpstream } from "./failover.js";
 import { Engine } from "./engine.js";
 import { createServer } from "./server.js";
 import { Notifier } from "./notify.js";
-import { writeLoginFile, LOGIN_FILE } from "./login.js";
 
 const version = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")).version;
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -51,11 +50,10 @@ server.listen(cfg.port, () => {
     execFile("ffprobe", ["-version"], (err) => err && log("Media check cannot run: ffprobe is not installed."));
   }
   log("Open the web page to see the API key your apps must use.");
-  try {
-    if (writeLoginFile(cfg.configDir, server.ui)) log(`Web page login: user "${server.ui.user}", generated password in ${LOGIN_FILE} in the config folder (set UI_USER and UI_PASSWORD to choose your own).`);
-  } catch (err) {
-    log(`Web page login: could not write ${LOGIN_FILE} (${err.message}). Set UI_USER and UI_PASSWORD to choose your own login.`);
-  }
+  server.auth.ready.then(
+    () => server.auth.claimed() && log(`Web page sign-in: user "${server.auth.user}". Forgot the password? Run \`throttlearr reset-password\` (Docker: docker exec <container> throttlearr reset-password).`),
+    (err) => log(`Web page sign-in could not start: ${err.message}`),
+  );
   engine.start();
   if (server.torrentGate) {
     log(`Torrents: qBittorrent API in front of ${cfg.torrentUrl}; ${cfg.torrentMaxActive ? `held while ${cfg.torrentMaxActive} are downloading` : "nothing held (TORRENT_MAX_ACTIVE=0)"}.`);

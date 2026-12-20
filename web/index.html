@@ -39,7 +39,16 @@
 <body>
 <main>
   <h1>Throttlearr</h1>
-  <div class="sub">A gate in front of SABnzbd. Version <span id="ver">…</span></div>
+  <div class="sub">A gate in front of SABnzbd. Version <span id="ver">…</span> <button id="b-pw">Change password</button> <button id="b-signout">Sign out</button></div>
+  <div class="card" id="pw" hidden>
+    <h2>Change password</h2>
+    <form class="set" id="pwForm">
+      <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      <label>New password (12 or more characters) <input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+      <label>New password again <input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label>
+    </form>
+    <div class="row"><button id="b-pwSave">Save password</button> <span class="ev" id="pwMsg"></span></div>
+  </div>
 
   <div class="card">
     <h2>Status</h2>
@@ -328,7 +337,17 @@ $("b-release").onclick = bulk("release", "Send N held jobs to SABnzbd now, ignor
 $("b-boost").onclick = bulk("boost");
 $("b-remove").onclick = bulk("remove", "Remove N held jobs? The apps will see them as gone.");
 
-async function load() { try { render(await (await fetch("/_/state")).json()); } catch (e) { $("stats").replaceChildren(el("div", "Cannot reach Throttlearr: " + e.message, "bad")); } }
+// Signed out (session ended, password changed elsewhere, reset-password): back to the sign-in page.
+const toSignIn = (r) => { if (r.status === 401) { location.replace("/signin"); throw new Error("signed out"); } return r; };
+$("b-signout").onclick = async () => { await fetch("/_/auth/signout", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); location.replace("/signin"); };
+$("b-pw").onclick = () => { $("pw").hidden = !$("pw").hidden; };
+$("b-pwSave").onclick = async () => {
+  const r = await fetch("/_/auth/password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(Object.fromEntries(new FormData($("pwForm")))) });
+  const j = await r.json().catch(() => ({}));
+  $("pwMsg").textContent = r.ok ? "Saved. Other signed-in browsers were signed out." : (j.error || "Error " + r.status);
+  if (r.ok) $("pwForm").reset();
+};
+async function load() { try { render(await (await fetch("/_/state").then(toSignIn)).json()); } catch (e) { $("stats").replaceChildren(el("div", "Cannot reach Throttlearr: " + e.message, "bad")); } }
 for (const k of ["paused", "dryRun", "failOpen"]) $("sw-" + k).onchange = (ev) => post("/_/switch", { name: k, value: ev.target.checked });
 load(); setInterval(load, 5000);
 </script>

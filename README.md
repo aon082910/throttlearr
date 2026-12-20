@@ -19,7 +19,7 @@ Image: [allornothing/throttlearr](https://hub.docker.com/r/allornothing/throttle
 Then:
 
 1. Set `UPSTREAM_URL` and `UPSTREAM_API_KEY` to your real SABnzbd.
-2. Open `http://<server>:8085/` and log in as `admin` with the generated password in `web-login.txt` in the config folder (on Unraid: `appdata/Throttlearr/web-login.txt`), or set `UI_USER`/`UI_PASSWORD`. Copy the API key under *Connect your apps*.
+2. Open `http://<server>:8085/` from your local network. The first time, it asks for a setup code: it is in the container log (Unraid: Docker, Throttlearr, Logs; elsewhere `docker logs throttlearr`). Enter it with a password of at least 12 characters; the user is `aon0829` (or `AUTH_USERNAME`). Copy the API key under *Connect your apps*. See [Web page sign-in](#web-page-sign-in).
 3. In Sonarr/Radarr, edit your SABnzbd download client to use Throttlearr's host, port and that key.
 
 Tip: turn on **Dry run** first. Nothing is held, but the log shows what would have been.
@@ -72,7 +72,42 @@ The name check reads the "grabbed" record Radarr keeps for each held job and com
 
 When a grab is refused (NZB checks or name check) and the app that grabbed it is set, Throttlearr keeps the refused job (it is never sent) and asks that app for its own search results for the same movie, episode, season or album. The first release the app accepts, that is usenet, is not a name refused before, and passes the name check, is grabbed through the app, so the app tracks and imports it as usual. Only then is the refused job reported failed, so the app blocklists it. At most 3 replacements a day per movie, episode, season or album. If no app knows the grab or nothing passes, the refused job is reported failed as before and the app's own "redownload failed" search takes over.
 
-The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, UI login, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
+The limits can also be changed on the web page; those changes apply at once, survive restarts, can be reset to the variables, and can be exported and imported as a file. More options (NZB checks, checking NZBs sent as links, sign-in, held-job timeout) are in the template. Health and Prometheus metrics are at `/health` and `/metrics`.
+
+## Web page sign-in
+
+The web page (and its `/_/` API) needs a signed-in session. The apps' API is not affected: `/api`, `/sabnzbd/api` and
+the qBittorrent front `/api/v2` keep using Throttlearr's API key, and `/health` and `/metrics` stay open. Sign-in follows
+the AoN Sign-In Spec 1.0.1 (vendored in `src/lib/aon-signin`): argon2id password hash, a random session token in an
+`HttpOnly`, `SameSite=Lax` cookie (only its SHA-256 is stored), 10 failed tries per address and user block that pair
+for 15 minutes, and writes from another site are refused.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AUTH_USERNAME` | `aon0829` | The user name of a new account (and of the account after `reset-password`). Once a password is set, the name is kept in the database: changing this variable later does not rename it |
+| `TRUSTED_PROXIES` | (empty) | Comma list of IPs or CIDRs of reverse proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` headers are believed. Empty trusts nobody. Add your proxy's or cloudflared's container address here if you want the cookie marked `Secure` behind HTTPS and the real client address in the log. Do not guess it: read it from `docker network inspect` |
+
+**First sign-in.** With no password set, Throttlearr logs a one-time setup code at start (and again after 5 wrong
+tries, a restart or `reset-password`). It is never shown on a web page. The first sign-in works only from your local
+network: a request that arrives with forwarding headers from a proxy that is not in `TRUSTED_PROXIES` (a Cloudflare
+tunnel, a reverse proxy on the same host) is never local, even though it comes from 127.0.0.1 or 172.17.x.
+
+**Forgot the password.** Run `docker exec <container> throttlearr reset-password` (Unraid: the container's console,
+then `throttlearr reset-password`). It clears the password, signs every browser out and gives the account the name in
+`AUTH_USERNAME`. Within 30 seconds the container log shows a new setup code. The command runs as `PUID:PGID`, so the
+database keeps its owner.
+
+**Behind a tunnel or proxy.** Keep the public host name: cloudflared does this by default (do not set an "HTTP Host
+Header" override). Otherwise every sign-in and save fails with 403.
+
+**Upgrading from 0.15 or older.** The old login keeps working: on the first start of 0.16 the password you used
+(`UI_PASSWORD`, or the generated one in `web-login.txt`) is stored as an argon2id hash for the same user (`UI_USER`, or
+`admin`). The plain-text copies are deleted, and `UI_USER` / `UI_PASSWORD` are not read again: remove them from the
+container settings. Browser Basic auth is gone, so scripts that called `/_/...` with Basic auth must sign in first
+(`POST /_/auth/signin` with JSON `{"username","password"}`, then send the cookie). To move to `aon0829`, run
+`reset-password` and claim with the setup code. Going back to 0.15 after that start: 0.15 cannot read the new hash and
+makes a new generated password in `web-login.txt` (the old one is gone); copy `throttlearr.db`, `throttlearr.db-wal`
+and `throttlearr.db-shm` first if you may want to go back.
 
 ## Send order
 

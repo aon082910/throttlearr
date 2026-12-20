@@ -32,6 +32,13 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-14</Date>
   <Changes>
+### 2026-12-20 (0.16.0)
+- Web page sign-in moves to the AoN sign-in: a sign-in page with a session cookie instead of the browser's Basic login, passwords stored as argon2id, 10 tries per 15 minutes, and writes from other sites refused. The apps' API (SABnzbd and qBittorrent fronts, API key) is unchanged.
+- Your current login keeps working: the first start imports UI_PASSWORD or the generated password from web-login.txt (user UI_USER or admin) as an argon2id hash and deletes the plain-text copies. UI_USER and UI_PASSWORD are not read after that; remove them.
+- A new install has user aon0829 (AUTH_USERNAME) and no password: the first sign-in, from your local network, needs the setup code in the container log.
+- Forgot the password: open the container console and run throttlearr reset-password; the log then shows a new setup code.
+- Change password and Sign out buttons on the web page. New optional TRUSTED_PROXIES. Node 24.
+- Back up appdata/Throttlearr/throttlearr.db (with -wal and -shm) before updating if you may go back to 0.15: 0.15 cannot read the new password hash.
 ### 2026-12-14 (0.15.0)
 - New: media check (MEDIA_CHECK=warn by default). A finished download is probed for its audio languages before Sonarr or Radarr import it, so a release with no language in its name and no English audio is reported (reject: reported failed). Needs the completed downloads folder mapped to /downloads, read only; without it the check passes everything and says so in the log.
 ### 2026-12-05 (0.14.2)
@@ -396,13 +403,13 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Description="Optional: refuse an NZB whose video and archives add up to less than this many MB. 0 = off."
           Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
 
-  <Config Name="Web page user" Target="UI_USER" Default="" Mode=""
-          Description="Web page login user (default admin). The web page is always behind a login. If you set no password, a random one is made on first start and written to web-login.txt in the appdata folder (it is not printed in the log). The API for your apps is not affected."
-          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Web page user" Target="AUTH_USERNAME" Default="aon0829" Mode=""
+          Description="User name of the web page account when it is first set up (or after throttlearr reset-password). No password ships with the app: the first sign-in, from your local network, needs the setup code shown in this container's log. Once a password is set, changing this does not rename the account. The API for your apps is not affected."
+          Type="Variable" Display="advanced" Required="false" Mask="false">aon0829</Config>
 
-  <Config Name="Web page password" Target="UI_PASSWORD" Default="" Mode=""
-          Description="Web page password. Leave empty to use the generated one in web-login.txt in the appdata folder."
-          Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode=""
+          Description="Optional. Comma list of IPs or CIDRs of reverse proxies (for example the cloudflared container) whose forwarding headers are believed. Empty trusts nobody: requests through a tunnel are then never treated as local, and the cookie is not marked Secure. Take the address from docker network inspect; do not guess."
+          Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Dry run" Target="DRY_RUN" Default="false" Mode=""
           Description="true = never hold anything, only log what would have been held. Good for a first try."

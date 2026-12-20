@@ -1,7 +1,7 @@
 // End-to-end: a real Throttlearr talking to a pretend SABnzbd, driven the way Sonarr drives it (multipart addfile).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.js";
@@ -10,6 +10,7 @@ import { Upstream } from "../src/upstream.js";
 import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { startFakeSab, makeNzb } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")) } = {}) {
   const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "3", TICK_SECONDS: "3600", ...env });
@@ -229,9 +230,13 @@ test("the web API refuses cross-site posts and /health stays up when SABnzbd is 
   const fake = await startFakeSab();
   const g = await boot(fake, { env: { UI_USER: "u", UI_PASSWORD: "p" } });
   t.after(async () => { await g.close(); await fake.close(); });
-  const auth = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
-  const r = await fetch(`${g.base}/_/switch`, { headers: auth, method: "POST", body: JSON.stringify({ name: "paused", value: true }) });
+  const auth = { cookie: (await uiHeaders(g.base)).cookie };
+  // A form posted from another site: refused (S-CSRF-4), even with the session cookie.
+  const r = await fetch(`${g.base}/_/switch`, { headers: { ...auth, "sec-fetch-site": "cross-site", origin: "https://evil.example", "content-type": "text/plain" }, method: "POST", body: JSON.stringify({ name: "paused", value: true }) });
   assert.equal(r.status, 403);
+  // A script with neither Origin nor Sec-Fetch-Site must send JSON (S-CSRF-2).
+  assert.equal((await fetch(`${g.base}/_/switch`, { headers: { ...auth, "content-type": "text/plain" }, method: "POST", body: "{}" })).status, 403);
+  assert.equal(g.engine.flags().paused, false);
   fake.state.down = true;
   await g.engine.tick();
   const h = await (await fetch(`${g.base}/health`)).json();
@@ -239,28 +244,28 @@ test("the web API refuses cross-site posts and /health stays up when SABnzbd is 
   assert.equal(h.upstream, false);
 });
 
-test("the web page is never open: no UI_PASSWORD means a generated login, and the API key needs it", async (t) => {
+test("the web page is never open: an install with a generated 0.15 password keeps it as user admin", async (t) => {
   const fake = await startFakeSab();
-  const g = await boot(fake);
+  const dir = mkdtempSync(join(tmpdir(), "thr-"));
+  // What 0.15 left behind: the generated password in plain text in kv uiPassword and in web-login.txt.
+  const old = new Store(dir);
+  old.kvSet("uiPassword", "0123456789abcdef01234567");
+  old.close();
+  writeFileSync(join(dir, "web-login.txt"), "user: admin\npassword: 0123456789abcdef01234567\n");
+  const g = await boot(fake, { dir });
   t.after(async () => { await g.close(); await fake.close(); });
   assert.equal((await fetch(`${g.base}/_/state`)).status, 401);
-  assert.equal((await fetch(`${g.base}/`)).status, 401);
-  const pw = g.store.kvGet("uiPassword");
-  assert.ok(pw && pw.length >= 16);
-  const ok = await fetch(`${g.base}/_/state`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
+  const root = await fetch(`${g.base}/`, { redirect: "manual" });
+  assert.equal(root.status, 303);
+  assert.equal(root.headers.get("location"), "/signin");
+  const h = await uiHeaders(g.base, "admin", "0123456789abcdef01234567");
+  assert.equal(g.store.kvGet("uiPassword"), null, "plain-text copy deleted");
+  assert.equal(existsSync(join(dir, "web-login.txt")), false, "web-login.txt deleted");
+  assert.match(g.store.kvGet("authHash"), /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
+  const ok = await fetch(`${g.base}/_/state`, { headers: h });
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).apiKey, undefined, "not in every state read");
-  const key = await fetch(`${g.base}/_/apikey`, { headers: { authorization: `Basic ${Buffer.from(`admin:${pw}`).toString("base64")}` } });
-  assert.equal((await key.json()).apiKey, "front");
-  // A password set later replaces the generated one for good: clearing it again makes a new one, not the old one.
-  const dir = g.dir;
-  await g.close();
-  const g2 = await boot(fake, { dir, env: { UI_PASSWORD: "mine" } });
-  assert.equal(g2.store.kvGet("uiPassword"), null);
-  await g2.close();
-  const g3 = await boot(fake, { dir });
-  t.after(() => g3.close());
-  assert.notEqual(g3.store.kvGet("uiPassword"), pw);
+  assert.equal((await (await fetch(`${g.base}/_/apikey`, { headers: h })).json()).apiKey, "front");
 });
 
 test("unknown modes are refused, not passed to the real SABnzbd", async (t) => {
@@ -545,13 +550,13 @@ test("held jobs show their place in line, in the web state and as a label the ap
   await grab(g.base, "Running");
   const low = (await grab(g.base, "Low", { priority: -1 })).nzo_ids[0];
   const high = (await grab(g.base, "High", { priority: 1 })).nzo_ids[0];
-  const auth = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}` };
+  const auth = await uiHeaders(g.base);
   const st = await (await fetch(`${g.base}/_/state`, { headers: auth })).json();
   assert.deepEqual(st.held.map((j) => [j.id, j.position]), [[high, 1], [low, 2]]);
   const q = await api(g.base, { mode: "queue" });
   assert.deepEqual(q.queue.slots.find((s) => s.nzo_id === low).labels, ["THROTTLED", "Position 2"]);
 
-  const post = (body) => fetch(`${g.base}/_/jobs/bulk`, { method: "POST", headers: { ...auth, "x-requested-with": "throttlearr", "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+  const post = (body) => fetch(`${g.base}/_/jobs/bulk`, { method: "POST", headers: auth, body: JSON.stringify(body) }).then((r) => r.json());
   assert.deepEqual(await post({ action: "remove", ids: [low, "nope"] }), { ok: true, done: 1 });
   assert.deepEqual(await post({ action: "release", ids: [high] }), { ok: true, done: 1 });
   assert.equal(g.store.heldCount(), 0);

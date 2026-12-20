@@ -12,6 +12,7 @@ import { Engine } from "../src/engine.js";
 import { createServer } from "../src/server.js";
 import { Notifier } from "../src/notify.js";
 import { startFakeSab, makeNzb } from "./fakeSab.js";
+import { uiHeaders } from "./signin-helper.js";
 
 async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")), notify } = {}) {
   const cfg = loadConfig({ UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "3", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p", ...env });
@@ -24,8 +25,7 @@ async function boot(fake, { env = {}, dir = mkdtempSync(join(tmpdir(), "thr-")),
   return { base, engine, store, dir, cfg, async close() { engine.stop(); await new Promise((r) => { server.closeAllConnections(); server.close(r); }); store.close(); } };
 }
 const api = async (base, params) => (await fetch(`${base}/api?${new URLSearchParams({ output: "json", apikey: "front", ...params })}`)).json();
-const ui = { authorization: `Basic ${Buffer.from("u:p").toString("base64")}`, "x-requested-with": "throttlearr", "content-type": "application/json" };
-const uiPost = async (base, path, body) => { const r = await fetch(base + path, { method: "POST", headers: ui, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+const uiPost = async (base, path, body) => { const r = await fetch(base + path, { method: "POST", headers: await uiHeaders(base), body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
 
 /** A pretend indexer: /good gives an NZB with a file name, /exe a bad NZB, /html a login page. */
 async function startIndexer() {
@@ -124,7 +124,7 @@ test("limits changed on the web page apply at once, survive a restart, refuse ba
   assert.deepEqual(r.body.settings.saved.sort(), ["CATEGORY_LIMITS", "MAX_ACTIVE"], "only values that differ from the environment are saved");
   assert.equal(g.cfg.maxActive, 7);
   assert.deepEqual(g.engine.limits().categoryLimits, { tv: 4 });
-  const refused = await fetch(g.base + "/_/settings", { method: "POST", headers: { ...ui, "x-requested-with": "" }, body: "{}" });
+  const refused = await fetch(g.base + "/_/settings", { method: "POST", headers: { ...(await uiHeaders(g.base)), "sec-fetch-site": "same-site", origin: "https://other.example" }, body: "{}" });
   assert.equal(refused.status, 403);
 
   await g.close();
@@ -173,7 +173,7 @@ test("settings export as a file without secrets, and the file loads back", async
   const g = await boot(fake);
   t.after(async () => { await g.close(); await fake.close(); });
   await uiPost(g.base, "/_/settings", { values: { MAX_ACTIVE: "9", COUNT_MODE: "own" } });
-  const r = await fetch(g.base + "/_/settings/export", { headers: ui });
+  const r = await fetch(g.base + "/_/settings/export", { headers: await uiHeaders(g.base) });
   assert.match(r.headers.get("content-disposition"), /throttlearr-settings\.json/);
   const text = await r.text();
   assert.ok(!text.includes(fake.apiKey) && !text.includes("front") && !text.includes('"p"'), "no keys or passwords");

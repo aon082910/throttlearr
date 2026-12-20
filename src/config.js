@@ -139,6 +139,10 @@ export function loadConfig(env = process.env) {
     // active torrents: set this at or under that cap.
     torrentMaxActive: limit("TORRENT_MAX_ACTIVE", 0),
     apiKey: env.API_KEY ?? "", // empty: generated on first start and kept in the database
+    // Web page sign-in (AoN sign-in). AUTH_USERNAME names a new account (default aon0829); TRUSTED_PROXIES lists the
+    // reverse proxies whose forwarding headers are believed. UI_USER and UI_PASSWORD are read once, to keep the old login.
+    authUsername: env.AUTH_USERNAME ?? "",
+    trustedProxies: env.TRUSTED_PROXIES ?? "",
     uiUser: env.UI_USER ?? "",
     uiPassword: env.UI_PASSWORD ?? "",
     maxActive: limit("MAX_ACTIVE", 3),
