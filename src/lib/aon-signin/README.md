@@ -1,18 +1,18 @@
 # aon-signin (vendored)
 
-Copy of the Node module from the private repo `aon082910/aon-signin`, AoN Sign-In Spec 1.0.1
-(tag `v1.0.1`, commit `92eb229`). Files: `node/*.js` (not `package.json`) and
+Copy of the Node module from the private repo `aon082910/aon-signin`, AoN Sign-In Spec 1.0.2
+(tag `v1.0.2`, commit `e1d5e4d`). Files: `node/*.js` (not `package.json`) and
 `conformance/cases.json` (as `testdata/cases.json`). Copy the module and `cases.json` in again
 together: the tests fail on a `cases.json` from another version.
 
-The first commit that added these files (`Vendor aon-signin v1.0.1 ...`) changed only the
-two-line header. Throttlearr then changed two files, because it has no npm dependencies:
+Since 1.0.2 the module itself takes argon2id from `node:crypto` on Node 24.7+ and loads its packages
+lazily, so Throttlearr's own `crypto.argon2` change from 1.0.1 is no longer needed. One change from
+the tag remains, because Throttlearr has no npm dependencies:
 
 | File | Change | Why |
 |---|---|---|
-| `hash.js` | argon2id from `node:crypto` (`crypto.argon2`, Node 24.7+) instead of `@node-rs/argon2`; bcrypt from `./bcrypt.js` instead of the `bcryptjs` package | No native module and no `npm ci` in the image or CI. Same PHC strings: every `cases.json` hash case passes, including the Authelia argon2id vectors. |
-| `signin.test.js` | The weak-hash test builds its `m=8192` argon2id hash with `node:crypto` | It imported `@node-rs/argon2` directly. |
-| `bcrypt.js` (new) | `bcryptjs` 3.0.3 `index.js`, unchanged under a header (BSD-3-Clause licence kept in the file) | Pure JavaScript; only for bcrypt hashes (`$2a$`, `$2b$`, `$2y$`, S-PASS-2). Throttlearr never stored any, but the shared cases test them. |
+| `hash.js` | bcrypt loads from `./bcrypt.js` (`import('./bcrypt.js')`) instead of the `bcryptjs` package; header comment says so | No `npm ci` in the image or CI. |
+| `bcrypt.js` (Throttlearr's own) | `bcryptjs` 3.0.3 `index.js`, unchanged under a header (BSD-3-Clause licence kept in the file) | Pure JavaScript; only for bcrypt hashes (`$2a$`, `$2b$`, `$2y$`, S-PASS-2). Throttlearr never stored any, but the shared cases test them. |
 
 All other files are byte-for-byte the tag plus the header. `npm test` runs `signin.test.js`
 (all shared cases plus the module's unit tests) with the app's tests.

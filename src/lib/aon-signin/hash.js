@@ -1,18 +1,26 @@
-// Vendored from aon082910/aon-signin node/hash.js, AoN Sign-In Spec 1.0.1 (tag v1.0.1, commit 92eb229).
-// Do not edit here: fix it in aon-signin and copy it in again together with testdata/cases.json.
-// Throttlearr change (see README.md here): argon2id comes from node:crypto (Node 24.7+) instead of @node-rs/argon2,
-// and bcrypt from the vendored ./bcrypt.js instead of the bcryptjs package, so the app keeps zero npm dependencies.
+// Vendored from aon082910/aon-signin node/hash.js, AoN Sign-In Spec 1.0.2 (tag v1.0.2, commit e1d5e4d).
+// Throttlearr change (see README.md here): bcrypt loads from the vendored ./bcrypt.js instead of the
+// bcryptjs package, so the app keeps zero npm dependencies. Everything else is the tag.
 
 // Password hashing for the AoN Sign-In Spec (SPEC.md in the repo root).
 // Port of go/signin/hash.go. Rule IDs such as S-PASS-1 point at the spec.
 
-import { randomBytes, scrypt, pbkdf2, argon2, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
-import bcrypt from './bcrypt.js';
+//
+// argon2id (1.0.2): node:crypto's built-in argon2 on Node 24.7+, else @node-rs/argon2. Both give the same
+// bytes (every cases.json vector passes with each). bcryptjs loads only when a bcrypt hash is verified.
+// Both packages load lazily with import(), so an app on Node 24.7+ needs neither until it meets a bcrypt
+// hash, and CommonJS apps can still require() this module (no top-level await).
 
+import * as nodeCrypto from 'node:crypto';
+import { promisify } from 'node:util';
+
+const { randomBytes, scrypt, pbkdf2, timingSafeEqual } = nodeCrypto;
 const scryptAsync = promisify(scrypt);
 const pbkdf2Async = promisify(pbkdf2);
-const argon2Async = promisify(argon2);
+/** node:crypto argon2 (Node 24.7+), or null on older Node. */
+// Cast: @types/node before 24.7 has no argon2, and TypeScript apps may type-check this file.
+const cryptoArgon2 = /** @type {any} */ (nodeCrypto).argon2;
+const builtinArgon2 = typeof cryptoArgon2 === 'function' ? promisify(cryptoArgon2) : null;
 
 // Argon2id settings for new hashes (S-PASS-1): OWASP minimum, fits a Raspberry Pi.
 export const ARGON_MEMORY = 19456; // KiB
@@ -20,6 +28,61 @@ export const ARGON_TIME = 2;
 export const ARGON_THREADS = 1;
 const ARGON_SALT_LEN = 16;
 const ARGON_KEY_LEN = 32;
+const ALGORITHM_ARGON2ID = 2; // @node-rs/argon2 Algorithm.Argon2id (const enum, not exported at runtime)
+const VERSION_0X13 = 1; // @node-rs/argon2 Version.V0x13, the "v=19" in the PHC string
+
+export const BACKEND_BUILTIN = 'node:crypto';
+export const BACKEND_NODE_RS = '@node-rs/argon2';
+
+/** @type {string} */
+let backend = builtinArgon2 ? BACKEND_BUILTIN : BACKEND_NODE_RS;
+
+/** Which argon2id implementation hashPassword and verify use: 'node:crypto' or '@node-rs/argon2'. */
+export function argon2Backend() {
+  return backend;
+}
+
+/**
+ * Tests only: run argon2id through one backend. Throws if node:crypto has no argon2 (Node before 24.7).
+ * @param {string} name BACKEND_BUILTIN or BACKEND_NODE_RS
+ */
+export function _useArgon2Backend(name) {
+  if (name === BACKEND_BUILTIN && !builtinArgon2) throw new Error('node:crypto has no argon2 before Node 24.7');
+  if (name !== BACKEND_BUILTIN && name !== BACKEND_NODE_RS) throw new Error(`unknown argon2 backend ${name}`);
+  backend = name;
+}
+
+/**
+ * A package the module needs is not installed. verify() throws this instead of answering "wrong password".
+ * @param {string} pkg
+ * @param {unknown} cause
+ */
+function missing(pkg, cause) {
+  const why = pkg === BACKEND_NODE_RS ? 'Node before 24.7 has no built-in argon2; add @node-rs/argon2' : `add ${pkg}`;
+  return Object.assign(new Error(`aon-signin: ${why} to the app's dependencies`), { code: 'AON_SIGNIN_MISSING_PACKAGE', cause });
+}
+
+/** @type {Promise<any> | undefined} */
+let nodeRs;
+/** @type {Promise<any> | undefined} */
+let bcryptjs;
+
+const loadNodeRs = () =>
+  (nodeRs ??= import('@node-rs/argon2').then(
+    (m) => m.default ?? m,
+    (e) => {
+      nodeRs = undefined;
+      throw missing(BACKEND_NODE_RS, e);
+    },
+  ));
+const loadBcrypt = () =>
+  (bcryptjs ??= import('./bcrypt.js').then(
+    (m) => m.default ?? m,
+    (e) => {
+      bcryptjs = undefined;
+      throw missing('bcryptjs', e);
+    },
+  ));
 
 // Password limits (S-PASS-4).
 export const MIN_PASSWORD_LEN = 12; // characters (code points)
@@ -65,8 +128,21 @@ function decodeB64(s) {
  * @param {number} keyLen
  */
 async function argonKey(pw, salt, m, t, p, keyLen) {
-  // node:crypto argon2 always uses version 0x13, the "v=19" in the PHC string (verifyArgon refuses any other).
-  return /** @type {Buffer} */ (await argon2Async('argon2id', { message: pw, nonce: salt, memory: m, passes: t, parallelism: p, tagLength: keyLen }));
+  if (backend === BACKEND_BUILTIN && builtinArgon2) {
+    // node:crypto argon2 always uses version 0x13, the "v=19" in the PHC string (verifyArgon refuses any other).
+    const message = Buffer.from(pw, 'utf8');
+    return /** @type {Buffer} */ (await builtinArgon2('argon2id', { message, nonce: salt, memory: m, passes: t, parallelism: p, tagLength: keyLen }));
+  }
+  const argon2 = await loadNodeRs();
+  return argon2.hashRaw(pw, {
+    algorithm: ALGORITHM_ARGON2ID,
+    version: VERSION_0X13,
+    memoryCost: m,
+    timeCost: t,
+    parallelism: p,
+    outputLen: keyLen,
+    salt,
+  });
 }
 
 /**
@@ -96,7 +172,8 @@ export async function verifyDummy(pw) {
 /**
  * Checks pw against a stored hash in any supported format (S-PASS-2).
  * needsRehash is true when the hash should be replaced with hashPassword(pw) after a successful
- * sign-in (S-PASS-3). Never throws: a broken or unknown hash gives { ok: false }.
+ * sign-in (S-PASS-3). A broken or unknown hash gives { ok: false }. It throws only when a package it
+ * needs is missing (error code 'AON_SIGNIN_MISSING_PACKAGE'), so a setup mistake is not taken for a wrong password.
  * @param {string} pw
  * @param {string} stored
  * @returns {Promise<{ ok: boolean, needsRehash: boolean }>}
@@ -109,6 +186,7 @@ export async function verify(pw, stored) {
     if (stored.startsWith('$argon2id$')) return await verifyArgon(pw, stored);
     if (/^\$2[aby]\$/.test(stored)) {
       // $2y$ (PHP) is the same algorithm as $2b$; bcryptjs only knows $2a$ and $2b$.
+      const bcrypt = await loadBcrypt();
       const ok = await bcrypt.compare(pw, stored.replace(/^\$2y\$/, '$2b$'));
       return { ok, needsRehash: true };
     }
@@ -116,7 +194,8 @@ export async function verify(pw, stored) {
     if (stored.startsWith('$pbkdf2-sha256$') || stored.startsWith('$pbkdf2-sha512$')) {
       return { ok: await verifyPBKDF2(pw, stored), needsRehash: true };
     }
-  } catch {
+  } catch (e) {
+    if (/** @type {any} */ (e)?.code === 'AON_SIGNIN_MISSING_PACKAGE') throw e;
     return no;
   }
   return no;
