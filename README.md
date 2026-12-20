@@ -78,9 +78,11 @@ The limits can also be changed on the web page; those changes apply at once, sur
 
 The web page (and its `/_/` API) needs a signed-in session. The apps' API is not affected: `/api`, `/sabnzbd/api` and
 the qBittorrent front `/api/v2` keep using Throttlearr's API key, and `/health` and `/metrics` stay open. Sign-in follows
-the AoN Sign-In Spec 1.0.2 (vendored in `src/lib/aon-signin`): argon2id password hash, a random session token in an
+the AoN Sign-In Spec 2.0.1 (vendored in `src/lib/aon-signin`): argon2id password hash, a random session token in an
 `HttpOnly`, `SameSite=Lax` cookie (only its SHA-256 is stored), 10 failed tries per address and user block that pair
-for 15 minutes, and writes from another site are refused.
+for 15 minutes, and writes from another site are refused. Answers send `Referrer-Policy: same-origin`, so saves also
+work from a plain `http://<LAN address>`. The second step with an authenticator app and single sign-on of Spec 2.0 are
+not part of Throttlearr (one account).
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -103,7 +105,9 @@ Header" override). Otherwise every sign-in and save fails with 403.
 **Upgrading from 0.15 or older.** The old login keeps working: on the first start of 0.16 the password you used
 (`UI_PASSWORD`, or the generated one in `web-login.txt`) is stored as an argon2id hash for the same user (`UI_USER`, or
 `admin`). The plain-text copies are deleted, and `UI_USER` / `UI_PASSWORD` are not read again: remove them from the
-container settings. Browser Basic auth is gone, so scripts that called `/_/...` with Basic auth must sign in first
+container settings. While `UI_PASSWORD` is still set, every start checks it: if it still opens the account, that
+password is cleared and the log shows a setup code (anyone who can read the container settings could sign in with it).
+A password you changed on the web page is kept. The first sign-in refuses the `UI_PASSWORD` value as the new password. Browser Basic auth is gone, so scripts that called `/_/...` with Basic auth must sign in first
 (`POST /_/auth/signin` with JSON `{"username","password"}`, then send the cookie). To move to `aon0829`, run
 `reset-password` and claim with the setup code. Going back to 0.15 after that start: 0.15 cannot read the new hash and
 makes a new generated password in `web-login.txt` (the old one is gone); copy `throttlearr.db`, `throttlearr.db-wal`

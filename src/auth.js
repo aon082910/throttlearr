@@ -1,4 +1,4 @@
-// Web page sign-in on the AoN Sign-In Spec 1.0.2 (vendored in lib/aon-signin; rule IDs such as S-SETUP-2 point at it).
+// Web page sign-in on the AoN Sign-In Spec 2.0.1 (vendored in lib/aon-signin; rule IDs such as S-SETUP-2 point at it).
 // One account. Its user name and argon2id hash live in the kv table (authUser, authHash); browser sessions live in the
 // sessions table as SHA-256 of the cookie token, so `throttlearr reset-password` (another process) can end them.
 // The apps' API (/api, /sabnzbd/api, /api/v2) is not affected: it keeps its own API key.
@@ -92,7 +92,26 @@ export class Auth {
       if (store.kvGet("authUser") == null) store.kvSet("authUser", newAccountName(cfg));
       store.kvSet("authVersion", "1");
     } else if (cfg.uiPassword) {
-      this.log("signin", "UI_PASSWORD is no longer read (it was imported once). Change the password on the web page or with `throttlearr reset-password`, and remove UI_PASSWORD from the container settings.");
+      // S-ACCT-5: UI_PASSWORD sits in plain text in the container settings. While it is set and still opens the
+      // account, the password is cleared at every start (the setup code in the log claims the account again) and
+      // sessions end. A password changed since the import is kept. A new password is never made from it.
+      const stored = store.kvGet("authHash");
+      if (stored != null && (await verify(cfg.uiPassword, stored)).ok) {
+        store.db.exec("BEGIN IMMEDIATE");
+        try {
+          if (store.kvGet("authHash") === stored) {
+            store.kvDelete("authHash");
+            store.sessionsClear();
+          }
+          store.db.exec("COMMIT");
+        } catch (err) {
+          store.db.exec("ROLLBACK");
+          throw err;
+        }
+        this.log("signin", `The password of "${this.user}" is still the UI_PASSWORD value, so it is cleared: anyone who can read the container settings could sign in. Claim the account with the setup code below, and remove UI_PASSWORD from the container settings.`);
+      } else {
+        this.log("signin", "UI_PASSWORD is no longer read (it was imported once). Change the password on the web page or with `throttlearr reset-password`, and remove UI_PASSWORD from the container settings.");
+      }
     }
     // While nobody has claimed the account, its name follows AUTH_USERNAME.
     if (!this.claimed()) store.kvSet("authUser", newAccountName(cfg));
@@ -188,6 +207,9 @@ export class Auth {
         if (password !== String(repeat ?? "")) throw fail(400, "The two passwords are not the same.");
         const bad = checkPolicy(password);
         if (bad) throw fail(400, `Password: ${bad.message}.`);
+        if (this.cfg.uiPassword && password === this.cfg.uiPassword) {
+          throw fail(400, "Choose a password other than the UI_PASSWORD value, and remove UI_PASSWORD from the container settings."); // S-ACCT-5
+        }
         const hash = await hashPassword(password);
         if (this.claimed()) throw fail(409, "The account already has a password. Sign in instead.");
         this.store.kvSet("authHash", hash);
