@@ -1,4 +1,4 @@
-// Web page sign-in on the AoN Sign-In Spec 1.0.1 (vendored in lib/aon-signin; rule IDs such as S-SETUP-2 point at it).
+// Web page sign-in on the AoN Sign-In Spec 1.0.2 (vendored in lib/aon-signin; rule IDs such as S-SETUP-2 point at it).
 // One account. Its user name and argon2id hash live in the kv table (authUser, authHash); browser sessions live in the
 // sessions table as SHA-256 of the cookie token, so `throttlearr reset-password` (another process) can end them.
 // The apps' API (/api, /sabnzbd/api, /api/v2) is not affected: it keeps its own API key.

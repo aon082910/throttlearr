@@ -1,4 +1,4 @@
-// Web page sign-in (AoN Sign-In Spec 1.0.1): first sign-in with the setup code, the 0.15 login kept, sessions,
+// Web page sign-in (AoN Sign-In Spec 1.0.2): first sign-in with the setup code, the 0.15 login kept, sessions,
 // rate limit, reset-password, and the apps' API untouched by any of it.
 import test from "node:test";
 import assert from "node:assert/strict";

@@ -78,7 +78,7 @@ The limits can also be changed on the web page; those changes apply at once, sur
 
 The web page (and its `/_/` API) needs a signed-in session. The apps' API is not affected: `/api`, `/sabnzbd/api` and
 the qBittorrent front `/api/v2` keep using Throttlearr's API key, and `/health` and `/metrics` stay open. Sign-in follows
-the AoN Sign-In Spec 1.0.1 (vendored in `src/lib/aon-signin`): argon2id password hash, a random session token in an
+the AoN Sign-In Spec 1.0.2 (vendored in `src/lib/aon-signin`): argon2id password hash, a random session token in an
 `HttpOnly`, `SameSite=Lax` cookie (only its SHA-256 is stored), 10 failed tries per address and user block that pair
 for 15 minutes, and writes from another site are refused.
 
