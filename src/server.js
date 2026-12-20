@@ -162,6 +162,9 @@ export function createServer({ cfg, store, engine, upstream, version, log = () =
   };
 
   const server = http.createServer(async (req, res) => {
+    // AoN Sign-In S-CSRF-6: same-origin, never no-referrer, so a browser on a plain-HTTP LAN address (it sends no
+    // Sec-Fetch-Site) still sends a real Origin with the web page's writes. writeHead keeps headers set here.
+    res.setHeader("referrer-policy", "same-origin");
     try {
       const url = new URL(req.url, "http://x");
       const path = url.pathname;

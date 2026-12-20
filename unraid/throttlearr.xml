@@ -32,6 +32,9 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
   <Requires>A running SABnzbd, and its API key (SABnzbd, Config, General). Point Sonarr/Radarr at Throttlearr instead of SABnzbd after you install it.</Requires>
   <Date>2026-12-20</Date>
   <Changes>
+### Next release (AoN Sign-In 2.0.1)
+- Sign-in module updated to AoN Sign-In 2.0.1. Answers send Referrer-Policy: same-origin, so saves also work from a plain http:// LAN address.
+- If UI_PASSWORD is still set in the container settings and still is the web page password, that password is cleared at start and the log shows a setup code: claim the account from your local network and remove UI_PASSWORD. A password you changed is kept.
 ### 2026-12-20 (0.16.1)
 - Sign-in module updated to AoN Sign-In 1.0.2: behind a trusted proxy (TRUSTED_PROXIES), a request that carries forwarding headers but no usable X-Forwarded-For is no longer treated as local. Nothing to do when you update.
 ### 2026-12-20 (0.16.0)

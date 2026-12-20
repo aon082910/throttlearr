@@ -1,7 +1,7 @@
 # aon-signin (vendored)
 
-Copy of the Node module from the private repo `aon082910/aon-signin`, AoN Sign-In Spec 1.0.2
-(tag `v1.0.2`, commit `e1d5e4d`). Files: `node/*.js` (not `package.json`) and
+Copy of the Node module from the private repo `aon082910/aon-signin`, AoN Sign-In Spec 2.0.1
+(tag `v2.0.1`, commit `9910205`). Files: `node/*.js` (not `package.json`) and
 `conformance/cases.json` (as `testdata/cases.json`). Copy the module and `cases.json` in again
 together: the tests fail on a `cases.json` from another version.
 

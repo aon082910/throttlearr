@@ -128,7 +128,9 @@ test("limits changed on the web page apply at once, survive a restart, refuse ba
   assert.equal(refused.status, 403);
 
   await g.close();
-  g = await boot(fake, { dir });
+  // Restart without UI_PASSWORD: with it still set to the imported password, the start would clear that password
+  // (AoN Sign-In S-ACCT-5, test/signin.test.js).
+  g = await boot(fake, { dir, env: { UI_PASSWORD: "" } });
   assert.equal(g.cfg.maxActive, 7, "kept across a restart");
   // One setting sent on its own keeps the others (found live: it used to drop COUNT_MODE).
   const one = await uiPost(g.base, "/_/settings", { values: { COUNT_MODE: "own" } });

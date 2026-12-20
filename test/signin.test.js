@@ -1,4 +1,4 @@
-// Web page sign-in (AoN Sign-In Spec 1.0.2): first sign-in with the setup code, the 0.15 login kept, sessions,
+// Web page sign-in (AoN Sign-In Spec 2.0.1): first sign-in with the setup code, the 0.15 login kept, sessions,
 // rate limit, reset-password, and the apps' API untouched by any of it.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -143,11 +143,22 @@ test("UI_USER and UI_PASSWORD are imported once; later changes and a new AUTH_US
   await g.close();
   // The template update adds AUTH_USERNAME=aon0829, and someone edits UI_PASSWORD: the stored login wins.
   const g2 = await boot({ after() {} }, { UI_USER: "joe", UI_PASSWORD: "edited", AUTH_USERNAME: "aon0829" }, dir);
-  t.after(() => g2.close());
   assert.equal(g2.server.auth.user, "joe");
   assert.equal((await g2.post("/_/auth/signin", { username: "joe", password: "edited" })).status, 401);
   assert.equal((await g2.post("/_/auth/signin", { username: "joe", password: "old-password" })).status, 200);
   assert.ok(g2.lines.some((l) => /UI_PASSWORD is no longer read/.test(l)));
+  assert.equal(g2.codes().length, 0, "a changed password is kept");
+  await g2.close();
+  // S-ACCT-5: while UI_PASSWORD is set and still opens the account, every start clears that password.
+  const g3 = await boot({ after() {} }, { UI_USER: "joe", UI_PASSWORD: "old-password" }, dir);
+  t.after(() => g3.close());
+  assert.ok(g3.lines.some((l) => /still the UI_PASSWORD value, so it is cleared/.test(l)));
+  assert.ok(!g3.lines.some((l) => l.includes("old-password")), "the value is never logged");
+  assert.equal((await g3.post("/_/auth/signin", { username: "joe", password: "old-password" })).status, 401);
+  assert.equal(g3.codes().length, 1, "a setup code claims the account again");
+  const r = await g3.post("/_/auth/setup", { code: g3.codes()[0], password: "old-password", repeat: "old-password" });
+  assert.equal(r.status, 400, "the UI_PASSWORD value is refused as the new password");
+  assert.equal((await g3.post("/_/auth/setup", { code: g3.codes()[0], password: GOOD, repeat: GOOD })).status, 200);
 });
 
 test("older or weaker hashes are checked and replaced by current argon2id at sign-in (S-PASS-3)", async (t) => {
