@@ -74,14 +74,17 @@ export class Auth {
   async #init() {
     const { cfg, store } = this;
     if (store.kvGet("authVersion") == null) {
-      // First start on 0.16.0: keep the login people use today. Before, the web page used Basic auth with UI_USER
-      // (default admin) and UI_PASSWORD, or a generated password kept in plain text in kv uiPassword and
-      // web-login.txt. That password is hashed with argon2id once; the plain copies are deleted.
-      const legacy = cfg.uiPassword || store.kvGet("uiPassword");
+      // First start after 0.15: before, the web page used Basic auth with UI_USER (default admin) and UI_PASSWORD, or
+      // a password Throttlearr generated and kept in plain text in kv uiPassword and web-login.txt. The generated one
+      // is kept: it is hashed with argon2id once and the plain copies are deleted. UI_PASSWORD is never made into a
+      // password (AoN Sign-In S-ACCT-5: it sits in plain text in the container settings); without a generated
+      // password the account is claimed with the setup code. 0.16.0 to 0.17.0 still imported UI_PASSWORD; the check
+      // below clears such a password while the variable is still set.
+      const legacy = store.kvGet("uiPassword");
       if (legacy && !this.claimed()) {
         store.kvSet("authHash", await hashPassword(legacy)); // no policy check: it is an existing password (S-PASS-4 is for new ones)
         store.kvSet("authUser", (cfg.uiUser || "").trim() || "admin");
-        this.log("signin", `Web page login moved to the AoN sign-in: user "${this.user}" keeps its password, now stored as an argon2id hash. Remove UI_USER and UI_PASSWORD from the container settings.`);
+        this.log("signin", `Web page login moved to the AoN sign-in: user "${this.user}" keeps its generated password, now stored as an argon2id hash. Remove UI_USER from the container settings.`);
       }
       store.kvDelete("uiPassword");
       try {
@@ -91,10 +94,11 @@ export class Auth {
       }
       if (store.kvGet("authUser") == null) store.kvSet("authUser", newAccountName(cfg));
       store.kvSet("authVersion", "1");
-    } else if (cfg.uiPassword) {
+    }
+    if (cfg.uiPassword) {
       // S-ACCT-5: UI_PASSWORD sits in plain text in the container settings. While it is set and still opens the
       // account, the password is cleared at every start (the setup code in the log claims the account again) and
-      // sessions end. A password changed since the import is kept. A new password is never made from it.
+      // sessions end. A password changed since then is kept. A new password is never made from it.
       const stored = store.kvGet("authHash");
       if (stored != null && (await verify(cfg.uiPassword, stored)).ok) {
         store.db.exec("BEGIN IMMEDIATE");
@@ -110,7 +114,9 @@ export class Auth {
         }
         this.log("signin", `The password of "${this.user}" is still the UI_PASSWORD value, so it is cleared: anyone who can read the container settings could sign in. Claim the account with the setup code below, and remove UI_PASSWORD from the container settings.`);
       } else {
-        this.log("signin", "UI_PASSWORD is no longer read (it was imported once). Change the password on the web page or with `throttlearr reset-password`, and remove UI_PASSWORD from the container settings.");
+        this.log("signin", this.claimed()
+          ? "UI_PASSWORD is no longer read. Sign in with the account's password, and remove UI_PASSWORD from the container settings."
+          : "UI_PASSWORD is no longer read: claim the account with the setup code below, and remove UI_PASSWORD from the container settings.");
       }
     }
     // While nobody has claimed the account, its name follows AUTH_USERNAME.

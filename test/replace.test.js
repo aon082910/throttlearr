@@ -45,10 +45,11 @@ function fakeApps() {
 async function boot(fake, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), "thr-rp-"));
   const cfg = loadConfig({
-    UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u", UI_PASSWORD: "p",
+    UPSTREAM_URL: fake.url, UPSTREAM_API_KEY: fake.apiKey, API_KEY: "front", CONFIG_DIR: dir, MAX_ACTIVE: "10", TICK_SECONDS: "3600", UI_USER: "u",
     RADARR_URL: "http://radarr:7878", RADARR_API_KEY: "rk", SONARR_URL: "http://sonarr:8989", SONARR_API_KEY: "sk", NAME_CHECK: "reject", ...env,
   });
   const store = new Store(dir);
+  store.kvSet("uiPassword", "p"); // a password 0.15 generated, imported as the account's at the first start
   const upstream = new Upstream({ url: cfg.upstreamUrl, apiKey: cfg.upstreamKey, timeoutMs: 2000 });
   const apps = fakeApps();
   const engine = new Engine({ cfg, store, upstream, fetchFn: apps.fn });
