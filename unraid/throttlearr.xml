@@ -415,7 +415,7 @@ Version 0.1 supports SABnzbd as the download client (usenet). qBittorrent / rdt-
           Type="Variable" Display="advanced" Required="false" Mask="false">aon0829</Config>
 
   <Config Name="Trusted proxies" Target="TRUSTED_PROXIES" Default="" Mode=""
-          Description="Optional. Comma list of IPs or CIDRs of reverse proxies (for example the cloudflared container) whose forwarding headers are believed. Empty trusts nobody: requests through a tunnel are then never treated as local, and the cookie is not marked Secure. Take the address from docker network inspect; do not guess."
+          Description="Set it when a Cloudflare tunnel or reverse proxy is in front of Throttlearr: since AoN Sign-In 2.1.0, 50 failed sign-ins from one address in 15 minutes block that address for every user, and behind an unlisted proxy every visitor has the proxy's address. Comma list of IPs or CIDRs of reverse proxies (for example the cloudflared container) whose forwarding headers are believed. Empty trusts nobody: requests through a tunnel are then never treated as local, and the cookie is not marked Secure. Take the address from docker network inspect; do not guess."
           Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 
   <Config Name="Dry run" Target="DRY_RUN" Default="false" Mode=""
