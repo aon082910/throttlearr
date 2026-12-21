@@ -102,6 +102,12 @@ database keeps its owner.
 **Behind a tunnel or proxy.** Keep the public host name: cloudflared does this by default (do not set an "HTTP Host
 Header" override). Otherwise every sign-in and save fails with 403.
 
+**Set `TRUSTED_PROXIES` behind a tunnel or reverse proxy.** Put the proxy's address (for example the cloudflared
+container's) in `TRUSTED_PROXIES`; the default is empty, which trusts no proxy. Without it, every visitor shares the
+proxy's address. Since AoN Sign-In 2.1.0 (rule S-RATE-4), 50 failed sign-ins from one address within 15 minutes block
+that address for every user name, the owner included, for up to 15 minutes. Behind an untrusted proxy that means 50
+failures by anyone lock everybody out. With `TRUSTED_PROXIES` set, each visitor is counted by their own address.
+
 **Upgrading from 0.15 or older.** A password Throttlearr generated (the one in `web-login.txt`) keeps working: on the
 first start it is stored as an argon2id hash for the same user (`UI_USER`, or `admin`) and the plain-text copies are
 deleted. A password you set with `UI_PASSWORD` is not carried over, because it sits in plain text in the container
