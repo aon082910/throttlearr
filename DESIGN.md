@@ -14,7 +14,8 @@ Read this before you change `web/index.html` or `web/signin.html`. It is short o
 
 What we change on purpose:
 
-- Sonarr's blue button (`#5d9cec`) and its green, red and orange labels fail WCAG AA with white text. They are darkened below. The header blue is darkened the same way.
+- Sonarr's blue button (`#5d9cec`) and its green, red and orange labels fail WCAG AA with white text. They are darkened below.
+- The header, sidebar, toolbar and marks use our own navy and blue, from our icon, not Sonarr's cyan and gray-blue.
 - No Roboto webfont and no icon font. This app loads nothing from outside the box, so it uses system fonts and text labels.
 - No sidebar slide-in menu on phones. Below 768px the sidebar becomes a row of links that scrolls sideways.
 
@@ -22,13 +23,13 @@ What we change on purpose:
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--header` | `#1b7a97` | `#2a2a2a` | Header bar. Sonarr: `#2193b5` / `#2a2a2a`. |
+| `--header` | `#24407a` | `#2a2a2a` | Header bar. |
 | `--header-ink` | `#ffffff` | `#e1e2e3` | Text in the header. |
-| `--side` | `#3a3f51` | `#2a2a2a` | Sidebar. |
+| `--side` | `#2b3347` | `#2a2a2a` | Sidebar. |
 | `--side-ink` | `#e1e2e3` | `#e1e2e3` | Sidebar links. |
-| `--side-on` | `#252833` | `#333333` | Background of the current sidebar link. |
-| `--brand` | `#35c5f4` | `#35c5f4` | Sonarr blue: the 3px left border of the current sidebar link and sidebar link hover. Never text on a light background. |
-| `--toolbar` | `#4f566f` | `#262626` | Toolbar strip. |
+| `--side-on` | `#1c2333` | `#333333` | Background of the current sidebar link. |
+| `--brand` | `#6ea8ff` | `#6ea8ff` | Light blue: the 3px left border of the current sidebar link and sidebar link hover. Never text on a light background. |
+| `--toolbar` | `#45536b` | `#262626` | Toolbar strip. |
 | `--toolbar-ink` | `#e1e2e3` | `#e1e2e3` | Text in the toolbar. |
 | `--bg` | `#f5f7fa` | `#202020` | Page background. Tables and sections sit on it. |
 | `--panel` | `#ffffff` | `#333333` | Inputs, buttons, the sign-in panel. |
@@ -42,7 +43,7 @@ What we change on purpose:
 | `--ok` | `#1e8540` | `#00853d` | Label: online, sent. |
 | `--bad` | `#c93636` | `#c93636` | Label: offline, refused, failed. Text color for errors. |
 | `--warn` | `#ffa500` | `#ffa500` | Label: held, name check warning, paused. Its text is `#3a2a00`, never white. |
-| `--muted` | `#4f566f` | `#595959` | Label: neutral (category, dry run). |
+| `--muted` | `#45536b` | `#595959` | Label: neutral (category, dry run). |
 
 Rules:
 
